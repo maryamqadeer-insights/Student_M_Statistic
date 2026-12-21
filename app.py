@@ -1,0 +1,172 @@
+"""Student M Statistics - Step 1: data entry, upload, descriptive statistics, graphs."""
+import re
+from pathlib import Path
+
+import pandas as pd
+import plotly.express as px
+import streamlit as st
+
+
+PBS_FILES = {
+    "Monthly inflation (Feb 2025 - Nov 2026)": "inflation_monthly.csv",
+    "Urban CPI by item": "urban_items.csv",
+    "Rural CPI by item": "rural_items.csv",
+    "Wholesale prices by item": "wholesale_items.csv",
+}
+
+
+def load_pbs(name):
+    """Look in the data folder first, then next to app.py (for phone uploads)."""
+    here = Path(__file__).parent
+    for path in (here / "data" / name, here / name):
+        if path.exists():
+            return pd.read_csv(path)
+    return None
+
+
+def parse_numbers(text):
+    """Turn '12, 15 18' into numbers; also return anything that is not a number."""
+    good, bad = [], []
+    for token in re.split(r"[,;\s]+", text.strip()):
+        if not token:
+            continue
+        value = pd.to_numeric(token, errors="coerce")
+        if pd.isna(value) or abs(value) == float("inf"):
+            bad.append(token)
+        else:
+            good.append(float(value))
+    return good, bad
+
+
+def describe(x):
+    """Sample statistics for a numeric Series with no missing values."""
+    n = len(x)
+    q1, q3 = x.quantile([0.25, 0.75])
+    modes = x.mode()
+    return {
+        "Count (n)": n,
+        "Mean": x.mean(),
+        "Median": x.median(),
+        "Mode": "No mode" if x.value_counts().max() == 1 else ", ".join(f"{m:g}" for m in modes),
+        "Minimum": x.min(),
+        "Maximum": x.max(),
+        "Range": x.max() - x.min(),
+        "Q1": q1,
+        "Q3": q3,
+        "IQR": q3 - q1,
+        "Sample variance": x.var() if n > 1 else None,
+        "Sample SD": x.std() if n > 1 else None,
+        "Skewness": x.skew() if n > 2 and x.std() > 0 else None,
+    }
+
+
+def fmt(value):
+    if value is None:
+        return "Not enough data"
+    if isinstance(value, str):
+        return value
+    return f"{value:,.4f}".rstrip("0").rstrip(".")
+
+
+def main():
+    st.set_page_config(page_title="Student M Statistics", page_icon="📊", layout="wide")
+    st.title("📊 Student M Statistics")
+    st.caption("Click, see, understand.")
+
+    source = st.sidebar.radio("Choose your data", ["PBS data", "Type it in", "Upload CSV / Excel", "Sample data"])
+    df = None
+
+    if source == "PBS data":
+        choice = st.selectbox("Dataset", list(PBS_FILES))
+        df = load_pbs(PBS_FILES[choice])
+        if df is None:
+            st.error(f"{PBS_FILES[choice]} is missing. Upload it to your repository.")
+            return
+        st.caption("Source: Pakistan Bureau of Statistics, Monthly Review on Price Indices, November 2026.")
+        if "Item" in df.columns:
+            st.info("These statistics treat every item equally. They are not the official weighted inflation rate.")
+        else:
+            trend = st.multiselect("Trend over time", list(df.columns[1:]), ["National YoY"])
+            if trend:
+                st.plotly_chart(px.line(df, x="Month", y=trend, markers=True), use_container_width=True)
+    elif source == "Type it in":
+        text = st.text_area("Enter numbers separated by commas or spaces", "45, 52, 58, 61, 61, 67, 70, 74, 82, 95")
+        numbers, bad = parse_numbers(text)
+        if bad:
+            st.warning("Ignored (not numbers): " + ", ".join(bad))
+        df = pd.DataFrame({"Value": numbers})
+    elif source == "Upload CSV / Excel":
+        file = st.file_uploader("Upload a file", type=["csv", "xlsx"])
+        if file is None:
+            st.info("Upload a file to begin. The first row should hold column names.")
+            return
+        try:
+            df = pd.read_csv(file) if file.name.lower().endswith(".csv") else pd.read_excel(file)
+        except Exception as error:
+            st.error(f"Could not read this file: {error}")
+            return
+    else:
+        st.info("This is made-up practice data, not real survey data.")
+        df = pd.DataFrame({
+            "Marks": [45, 52, 58, 61, 61, 67, 70, 74, 82, 95],
+            "Study hours": [1, 2, 2, 3, 3, 4, 4, 5, 6, 7],
+            "Section": list("ABABABABAB"),
+        })
+
+    if df.empty:
+        st.info("No data yet.")
+        return
+
+    with st.expander("View data"):
+        st.dataframe(df, use_container_width=True)
+
+    columns = [c for c in df.columns if not (source == "PBS data" and c in ("No", "Item", "Month"))]
+    column = st.selectbox("Variable to analyse", columns)
+    x = df[column].dropna()
+    if x.empty:
+        st.warning("This column is empty.")
+        return
+    missing = len(df) - len(x)
+    if missing:
+        st.warning(f"{missing} missing value(s) left out.")
+
+    numeric = pd.api.types.is_numeric_dtype(x) and not pd.api.types.is_bool_dtype(x)
+
+    if not numeric:
+        table = x.astype(str).value_counts().rename_axis(str(column)).reset_index(name="Frequency")
+        table["Percent"] = (100 * table["Frequency"] / len(x)).round(2)
+        st.subheader("Frequency table")
+        st.dataframe(table, use_container_width=True, hide_index=True)
+        st.plotly_chart(px.bar(table, x=str(column), y="Frequency"), use_container_width=True)
+        return
+
+    if len(x) < 10:
+        st.warning("Very small sample: graphs and results may be unreliable.")
+
+    stats = describe(x)
+    left, right = st.columns([1, 2])
+    with left:
+        st.subheader("Descriptive statistics")
+        st.table(pd.DataFrame({"Result": [fmt(v) for v in stats.values()]}, index=list(stats)))
+    with right:
+        histogram, boxplot = st.tabs(["Histogram", "Boxplot"])
+        with histogram:
+            bins = st.slider("Number of bins (maximum)", 3, 30, 8)
+            st.plotly_chart(px.histogram(x=x, nbins=bins, labels={"x": str(column)}), use_container_width=True)
+        with boxplot:
+            st.plotly_chart(px.box(x=x, points="all", labels={"x": str(column)}), use_container_width=True)
+
+    st.subheader("What does it mean?")
+    st.write(f"The average is **{fmt(stats['Mean'])}** and the middle value is **{fmt(stats['Median'])}**.")
+    skew = stats["Skewness"]
+    if skew is not None:
+        if skew > 0.5:
+            st.write("Positive skew: the longer tail is on the right.")
+        elif skew < -0.5:
+            st.write("Negative skew: the longer tail is on the left.")
+        else:
+            st.write("Skewness is small (between -0.5 and 0.5, a common rule of thumb).")
+
+
+if __name__ == "__main__":
+    main()
