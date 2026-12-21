@@ -6,6 +6,24 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+import inference
+
+STYLE = """
+<style>
+.hero {background: linear-gradient(120deg, #4f46e5, #7c3aed, #db2777); color: white;
+       padding: 1.4rem 1.6rem; border-radius: 18px; margin-bottom: 1rem;}
+.hero h1 {color: white; margin: 0; padding: 0; font-size: 2rem;}
+.hero p {margin: .3rem 0 0 0;}
+[data-testid="stMetric"] {border: 1px solid #c7d2fe; border-radius: 14px; padding: .8rem;}
+.watermark {position: fixed; right: 16px; bottom: 56px; z-index: 999; background: white; color: #4f46e5;
+            border: 1px solid #c7d2fe; border-radius: 20px; padding: 4px 14px; font-size: .85rem;}
+</style>
+"""
+HEADER = """
+<div class="hero"><h1>📊 Student M Statistics</h1><p>Click, see, understand.</p></div>
+<div class="watermark">Created with ❤️ by Maryam Qadeer</div>
+"""
+
 
 PBS_FILES = {
     "Monthly inflation (Feb 2025 - Nov 2026)": "inflation_monthly.csv",
@@ -70,8 +88,16 @@ def fmt(value):
 
 def main():
     st.set_page_config(page_title="Student M Statistics", page_icon="📊", layout="wide")
-    st.title("📊 Student M Statistics")
-    st.caption("Click, see, understand.")
+    st.markdown(STYLE + HEADER, unsafe_allow_html=True)
+
+    pages = {"📈 Data and statistics": None, "🔔 Normal distribution": inference.normal_page,
+             "🧪 Z and t tests": inference.test_page, "🎬 t curve animation": inference.t_animation_page}
+    page = pages[st.sidebar.radio("Menu", list(pages))]
+    st.sidebar.markdown("---")
+    st.sidebar.caption("Created with ❤️ by Maryam Qadeer")
+    if page:
+        page()
+        return
 
     source = st.sidebar.radio("Choose your data", ["PBS data", "Type it in", "Upload CSV / Excel", "Sample data"])
     df = None
