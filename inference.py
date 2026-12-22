@@ -32,6 +32,7 @@ def shade(fig, x, y, mask, name, colour):
 
 def normal_page():
     st.subheader("Normal distribution")
+    st.caption("Move the sliders. The orange area is the probability between your two values.")
     c1, c2 = st.columns(2)
     mu = c1.slider("Mean (μ)", 0.0, 100.0, 50.0, 1.0)
     sd = c2.slider("Standard deviation (σ)", 1.0, 25.0, 10.0, 0.5)
@@ -51,6 +52,7 @@ def normal_page():
 
 def test_page():
     st.subheader("One-sample Z-test and t-test")
+    st.caption("Fill in the boxes. The graph, p-value and decision update by themselves. Red area = critical region.")
     test = st.radio("Test", ["Z-test (population SD known)", "t-test (population SD unknown)"])
     use_t = test.startswith("t")
     c1, c2, c3 = st.columns(3)

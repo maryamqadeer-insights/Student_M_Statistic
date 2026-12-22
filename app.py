@@ -1,4 +1,5 @@
 """Student M Statistics - Step 1: data entry, upload, descriptive statistics, graphs."""
+import io
 import re
 from pathlib import Path
 
@@ -6,6 +7,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+import clean
 import inference
 
 STYLE = """
@@ -15,13 +17,14 @@ STYLE = """
 .hero h1 {color: white; margin: 0; padding: 0; font-size: 2rem;}
 .hero p {margin: .3rem 0 0 0;}
 [data-testid="stMetric"] {border: 1px solid #c7d2fe; border-radius: 14px; padding: .8rem;}
-.watermark {position: fixed; right: 16px; bottom: 56px; z-index: 999; background: white; color: #4f46e5;
-            border: 1px solid #c7d2fe; border-radius: 20px; padding: 4px 14px; font-size: .85rem;}
+.card {border: 1px solid #c7d2fe; border-radius: 16px; padding: 1rem; margin-bottom: 1rem; min-height: 175px;}
+.card .icon {font-size: 1.8rem;} .card h4 {margin: .3rem 0;} .card p {font-size: .9rem; margin: 0 0 .6rem 0;}
+.tag {border-radius: 12px; padding: 2px 10px; font-size: .75rem; font-weight: 600;}
+.tag.live {background: #dcfce7; color: #166534;} .tag.soon {background: #fef3c7; color: #92400e;}
 </style>
 """
 HEADER = """
-<div class="hero"><h1>📊 Student M Statistics</h1><p>Click, see, understand.</p></div>
-<div class="watermark">Created with ❤️ by Maryam Qadeer</div>
+<div class="hero"><h1>📊 Student M Statistics</h1><p>Click, see, understand. &nbsp;·&nbsp; Created with ❤️ by Maryam Qadeer</p></div>
 """
 
 
@@ -86,20 +89,49 @@ def fmt(value):
     return f"{value:,.4f}".rstrip("0").rstrip(".")
 
 
-def main():
-    st.set_page_config(page_title="Student M Statistics", page_icon="📊", layout="wide")
-    st.markdown(STYLE + HEADER, unsafe_allow_html=True)
+def card(icon, title, text, status):
+    st.markdown(
+        f'<div class="card"><div class="icon">{icon}</div><h4>{title}</h4><p>{text}</p>'
+        f'<span class="tag {"live" if status == "Ready" else "soon"}">{status}</span></div>',
+        unsafe_allow_html=True)
 
-    pages = {"📈 Data and statistics": None, "🔔 Normal distribution": inference.normal_page,
-             "🧪 Z and t tests": inference.test_page, "🎬 t curve animation": inference.t_animation_page}
-    page = pages[st.sidebar.radio("Menu", list(pages))]
-    st.sidebar.markdown("---")
-    st.sidebar.caption("Created with ❤️ by Maryam Qadeer")
-    if page:
-        page()
-        return
 
-    source = st.sidebar.radio("Choose your data", ["PBS data", "Type it in", "Upload CSV / Excel", "Sample data"])
+def home_page():
+    st.subheader("Dashboard")
+    latest = load_pbs("inflation_monthly.csv")
+    if latest is not None and st.toggle("Show latest PBS inflation figures"):
+        last = latest.iloc[-1]
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric(f"National inflation, {last['Month']}", f"{last['National YoY']}%")
+        m2.metric("Urban inflation", f"{last['Urban YoY']}%")
+        m3.metric("Rural inflation", f"{last['Rural YoY']}%")
+        m4.metric("Wholesale (WPI)", f"{last['WPI YoY']}%")
+        st.caption("Source: Pakistan Bureau of Statistics, Monthly Review on Price Indices, November 2026 (year-on-year).")
+
+    st.markdown("### Catalogue of sections")
+    st.caption("Use the menu on the left to open any section marked Ready.")
+    rows = [
+        [("📈", "Data and Descriptive Statistics", "Type, upload or choose PBS data. Mean, median, SD, histogram, boxplot.", "Ready"),
+         ("🔔", "Probability and Distributions", "Normal curve, sliders, area and Z-scores.", "Ready"),
+         ("🧪", "Statistical Inference", "Z-test, t-test, critical region, p-value, animation.", "Ready")],
+        [("🎲", "Sampling and CLT", "Sampling distributions and confidence intervals.", "Coming soon"),
+         ("📉", "Regression and Correlation", "Scatter plot, correlation, regression line.", "Coming soon"),
+         ("🕒", "Time Series and Multivariate", "Trend, forecasting, PCA, clustering.", "Coming soon")],
+        [("📝", "Notes and Quizzes", "Notes, MCQs and student records.", "Coming soon"),
+         ("🤖", "AI Statistics Tutor", "Ask questions in simple language.", "Coming soon"),
+         ("🇵🇰", "More PBS Data", "Census, labour force and more.", "Coming soon")],
+    ]
+    for row in rows:
+        for col, item in zip(st.columns(3), row):
+            with col:
+                card(*item)
+
+
+def data_page():
+    st.subheader("📈 Data and statistics")
+    st.caption("Follow the steps below, from top to bottom.")
+    source = st.radio("Step 1: Where is your data?",
+                      ["Sample data", "PBS data", "Type it in", "Upload CSV / Excel"], horizontal=True)
     df = None
 
     if source == "PBS data":
@@ -108,7 +140,15 @@ def main():
         if df is None:
             st.error(f"{PBS_FILES[choice]} is missing. Upload it to your repository.")
             return
-        st.caption("Source: Pakistan Bureau of Statistics, Monthly Review on Price Indices, November 2026.")
+        stamp = Path(__file__).parent / "data" / "last_update.txt"
+        report = stamp.read_text().strip() if stamp.exists() else "November 2026"
+        st.caption(f"Source: Pakistan Bureau of Statistics, Monthly Review on Price Indices, {report}.")
+        if "Month" in df.columns:
+            months = list(df["Month"])
+            first, last = st.select_slider("Choose period: from month to month", options=months,
+                                           value=(months[0], months[-1]))
+            df = df.iloc[months.index(first): months.index(last) + 1].reset_index(drop=True)
+            st.caption(f"Using {len(df)} months: {first} to {last}. Statistics below use only these months.")
         if "Item" in df.columns:
             st.info("These statistics treat every item equally. They are not the official weighted inflation rate.")
         else:
@@ -127,7 +167,18 @@ def main():
             st.info("Upload a file to begin. The first row should hold column names.")
             return
         try:
-            df = pd.read_csv(file) if file.name.lower().endswith(".csv") else pd.read_excel(file)
+            if file.name.lower().endswith(".csv"):
+                raw = file.getvalue()
+                for encoding in ("utf-8-sig", "latin-1"):
+                    try:
+                        df = pd.read_csv(io.BytesIO(raw), sep=None, engine="python", encoding=encoding)
+                        break
+                    except UnicodeDecodeError:
+                        continue
+            else:
+                book = pd.ExcelFile(file)
+                sheet = st.selectbox("Which sheet?", book.sheet_names) if len(book.sheet_names) > 1 else book.sheet_names[0]
+                df = book.parse(sheet)
         except Exception as error:
             st.error(f"Could not read this file: {error}")
             return
@@ -143,11 +194,17 @@ def main():
         st.info("No data yet.")
         return
 
+    if source == "Upload CSV / Excel":
+        df = clean.clean_ui(df)
+        if df.empty:
+            st.warning("No data left after cleaning.")
+            return
+
     with st.expander("View data"):
         st.dataframe(df, use_container_width=True)
 
     columns = [c for c in df.columns if not (source == "PBS data" and c in ("No", "Item", "Month"))]
-    column = st.selectbox("Variable to analyse", columns)
+    column = st.selectbox("Step 2: Which column do you want to study?", columns)
     x = df[column].dropna()
     if x.empty:
         st.warning("This column is empty.")
@@ -192,6 +249,22 @@ def main():
             st.write("Negative skew: the longer tail is on the left.")
         else:
             st.write("Skewness is small (between -0.5 and 0.5, a common rule of thumb).")
+
+
+
+def main():
+    st.set_page_config(page_title="Student M Statistics", page_icon="📊", layout="wide")
+    st.markdown(STYLE + HEADER, unsafe_allow_html=True)
+    navigation = st.navigation({
+        "Home": [st.Page(home_page, title="Dashboard", icon="🏠", url_path="dashboard", default=True)],
+        "1. Data and Descriptive Statistics": [st.Page(data_page, title="Data and statistics", icon="📈", url_path="data")],
+        "2. Probability and Distributions": [st.Page(inference.normal_page, title="Normal distribution", icon="🔔", url_path="normal")],
+        "3. Statistical Inference": [
+            st.Page(inference.test_page, title="Z and t tests", icon="🧪", url_path="tests"),
+            st.Page(inference.t_animation_page, title="t curve animation", icon="🎬", url_path="t-animation")],
+    })
+    st.sidebar.caption("Created with ❤️ by Maryam Qadeer")
+    navigation.run()
 
 
 if __name__ == "__main__":
