@@ -268,19 +268,82 @@ elif page == "🗂️ Data Workspace":
                       ["Manual editable table", "Upload CSV / Excel", "Sample data"],
                       horizontal=True)
     if method == "Manual editable table":
-        starter = pd.DataFrame({"Variable_1": [12, 15, 18, 16, 21],
-                                "Variable_2": [4, 7, 6, 8, 9]})
+        st.write("Enter values directly in the grid, or paste a complete CSV / tab-separated table below. The first row must contain variable names.")
         if "manual_data_editor" not in st.session_state:
-            st.session_state.manual_data_editor = starter
-        edited = st.data_editor(st.session_state.manual_data_editor, num_rows="dynamic",
-                                use_container_width=True, key="editable_data")
+            st.session_state.manual_data_editor = pd.DataFrame(columns=["Variable_1", "Variable_2"])
+
+        with st.expander("Paste data from Excel, Google Sheets, or CSV", expanded=True):
+            pasted = st.text_area(
+                "Paste table (comma-separated CSV or tab-separated cells)",
+                key="manual_paste_text", height=130,
+                placeholder="Gender,Result\nMale,Pass\nFemale,Fail"
+            )
+            if st.button("Parse pasted data into editable columns", key="parse_manual_paste"):
+                if not pasted.strip():
+                    st.warning("Paste some data first.")
+                else:
+                    try:
+                        # Auto-detect comma, tab, semicolon or pipe delimiters.
+                        parsed = pd.read_csv(io.StringIO(pasted.strip()), sep=None, engine="python")
+                        if parsed.shape[1] < 2:
+                            st.error("Only one column was detected. Check that your data has commas or tabs between variables, and a header row.")
+                        elif parsed.empty:
+                            st.error("No observation rows were found. Include a header row and at least one data row.")
+                        else:
+                            st.session_state.manual_data_editor = parsed
+                            st.success(f"Detected {len(parsed)} rows and {len(parsed.columns)} variables. Review the editable table below.")
+                            st.rerun()
+                    except Exception as exc:
+                        st.error(f"Could not parse pasted data: {exc}")
+
+        st.caption("Tip: Copy a rectangular range from Excel/Sheets and paste it here, or paste CSV text with commas. Do not paste the whole CSV into a single grid cell.")
+        st.markdown("**Editable data grid**")
+        edited = st.data_editor(
+            st.session_state.manual_data_editor,
+            num_rows="dynamic", use_container_width=True,
+            key="editable_data_" + "_".join(map(str, st.session_state.manual_data_editor.columns)), hide_index=True,
+            column_config={c: st.column_config.TextColumn(c) for c in st.session_state.manual_data_editor.columns}
+        )
+
+        c_add, c_remove = st.columns([2, 3])
+        with c_add:
+            new_col = st.text_input("New variable name", key="manual_new_column", placeholder="e.g. Age")
+            if st.button("Add column", key="manual_add_column"):
+                clean_name = new_col.strip()
+                if not clean_name:
+                    st.warning("Enter a variable name first.")
+                elif clean_name in edited.columns:
+                    st.warning("That variable name already exists.")
+                else:
+                    updated = edited.copy()
+                    updated[clean_name] = pd.NA
+                    st.session_state.manual_data_editor = updated
+                    st.rerun()
+        with c_remove:
+            if len(edited.columns) > 1:
+                remove_col = st.selectbox("Remove variable", list(edited.columns), key="manual_remove_column_select")
+                if st.button("Remove selected column", key="manual_remove_column"):
+                    updated = edited.drop(columns=[remove_col])
+                    st.session_state.manual_data_editor = updated
+                    st.rerun()
+
         label = st.text_input("Dataset name", "Manually entered dataset")
         if st.button("Save data to workspace", type="primary"):
-            if edited.empty:
-                st.error("Enter at least one observation.")
+            # Remove completely blank rows while preserving legitimate zero values.
+            cleaned_entry = edited.dropna(how="all").copy()
+            if cleaned_entry.empty or cleaned_entry.dropna(how="all").shape[1] == 0:
+                st.error("Enter at least one observation before saving.")
+            elif len(cleaned_entry.columns) < 1:
+                st.error("Add at least one variable column.")
             else:
-                save_data(edited, label.strip() or "Manual dataset")
-                st.success("Dataset saved to the active workspace.")
+                # Convert numeric-looking columns without forcing categorical text to numbers.
+                for col in cleaned_entry.columns:
+                    converted = pd.to_numeric(cleaned_entry[col], errors="coerce")
+                    nonblank = cleaned_entry[col].notna() & cleaned_entry[col].astype(str).str.strip().ne("")
+                    if nonblank.any() and converted[nonblank].notna().all():
+                        cleaned_entry[col] = converted
+                save_data(cleaned_entry, label.strip() or "Manual dataset")
+                st.success(f"Saved {len(cleaned_entry)} observations and {len(cleaned_entry.columns)} variables to the active workspace.")
     elif method == "Upload CSV / Excel":
         uploaded = st.file_uploader("Choose CSV or Excel file", type=["csv", "xlsx", "xls"])
         if uploaded:
