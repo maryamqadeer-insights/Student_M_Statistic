@@ -256,10 +256,12 @@ def main():
     st.set_page_config(page_title="Student M Statistics", page_icon="📊", layout="wide")
     st.markdown(STYLE + HEADER, unsafe_allow_html=True)
     navigation = st.navigation({
-        "Home": [st.Page(home_page, title="Dashboard", icon="🏠", url_path="dashboard", default=True)],
-        "1. Data and Descriptive Statistics": [st.Page(data_page, title="Data and statistics", icon="📈", url_path="data")],
-        "2. Probability and Distributions": [st.Page(inference.normal_page, title="Normal distribution", icon="🔔", url_path="normal")],
-        "3. Statistical Inference": [
+        "Start": [
+            st.Page(home_page, title="Dashboard", icon="🏠", url_path="dashboard", default=True),
+            st.Page(data_page, title="Descriptive statistics", icon="📊", url_path="descriptive-statistics")],
+        "Probability and Distributions": [
+            st.Page(inference.normal_page, title="Normal distribution", icon="🔔", url_path="normal")],
+        "Statistical Inference": [
             st.Page(inference.test_page, title="Z and t tests", icon="🧪", url_path="tests"),
             st.Page(inference.t_animation_page, title="t curve animation", icon="🎬", url_path="t-animation")],
     })
