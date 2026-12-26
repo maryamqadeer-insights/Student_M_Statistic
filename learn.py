@@ -1,6 +1,7 @@
 """Learning space: test chooser, notes, formula sheet, quiz, and official data links."""
 import streamlit as st
 
+import account
 import state
 
 QUIZ = [
@@ -79,7 +80,8 @@ def notes_page():
         st.session_state["notes"] = st.text_area("Write your notes", st.session_state.get("notes", ""), height=250,
                                                  placeholder="Definitions, formulas, questions...")
         st.download_button("Download notes", st.session_state["notes"].encode("utf-8"), "my_statistics_notes.txt", "text/plain")
-        st.caption("Notes stay only in this browser session. Download them to keep them. Saving notes to an account comes with login.")
+        st.caption("Notes stay only in this browser session unless you save them to your account. You can also download them.")
+        account.saved_notes_ui(st.session_state["notes"])
     with tab2:
         for title, latex in FORMULAS:
             with st.expander(title):
@@ -97,7 +99,10 @@ def notes_page():
                     st.success(f"{i + 1}. Correct. {why}")
                 else:
                     st.error(f"{i + 1}. Not quite. Correct answer: **{options[correct]}**. {why}")
+            st.session_state["last_score"] = (score, len(QUIZ))
             st.metric("Score", f"{score} / {len(QUIZ)}")
+        if "last_score" in st.session_state:
+            account.score_ui(*st.session_state["last_score"])
 
 
 def sources_page():
