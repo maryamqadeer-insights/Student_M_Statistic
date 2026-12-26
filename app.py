@@ -51,7 +51,11 @@ def load_pbs(name):
     here = Path(__file__).parent
     for path in (here / "data" / name, here / name):
         if path.exists():
-            return pd.read_csv(path)
+            try:
+                return pd.read_csv(path)
+            except Exception as error:
+                st.error(f"Could not read {path.name}: {error}")
+                return None
     return None
 
 
@@ -71,7 +75,10 @@ def parse_numbers(text):
 
 def describe(x):
     """Sample statistics for a numeric Series with no missing values."""
+    x = pd.to_numeric(pd.Series(x), errors="coerce").replace([float("inf"), -float("inf")], pd.NA).dropna()
     n = len(x)
+    if n == 0:
+        return {}
     q1, q3 = x.quantile([0.25, 0.75])
     modes = x.mode()
     return {
@@ -92,7 +99,7 @@ def describe(x):
 
 
 def fmt(value):
-    if value is None:
+    if value is None or pd.isna(value):
         return "Not enough data"
     if isinstance(value, str):
         return value
@@ -109,13 +116,17 @@ def card(icon, title, text, status):
 def home_page():
     st.subheader("Dashboard")
     latest = load_pbs("inflation_monthly.csv")
-    if latest is not None and st.toggle("Show latest PBS inflation figures"):
+    if latest is not None and not latest.empty and st.toggle("Show latest PBS inflation figures"):
         last = latest.iloc[-1]
-        m1, m2, m3, m4 = st.columns(4)
-        m1.metric(f"National inflation, {last['Month']}", f"{last['National YoY']}%")
-        m2.metric("Urban inflation", f"{last['Urban YoY']}%")
-        m3.metric("Rural inflation", f"{last['Rural YoY']}%")
-        m4.metric("Wholesale (WPI)", f"{last['WPI YoY']}%")
+        required = ["Month", "National YoY", "Urban YoY", "Rural YoY", "WPI YoY"]
+        if all(column in latest.columns for column in required):
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric(f"National inflation, {last['Month']}", f"{last['National YoY']}%")
+            m2.metric("Urban inflation", f"{last['Urban YoY']}%")
+            m3.metric("Rural inflation", f"{last['Rural YoY']}%")
+            m4.metric("Wholesale (WPI)", f"{last['WPI YoY']}%")
+        else:
+            st.warning("The PBS inflation file is missing one or more expected columns.")
         st.caption("Source: Pakistan Bureau of Statistics, Monthly Review on Price Indices, November 2026 (year-on-year).")
 
     st.markdown("### Catalogue of sections")
@@ -143,32 +154,41 @@ def home_page():
 def data_page():
     st.subheader("📈 Data and statistics")
     st.caption("Follow the steps below, from top to bottom.")
-    source = st.radio("Step 1: Where is your data?",
-                      ["Sample data", "PBS data", "Type numbers", "Paste table", "Upload CSV / Excel"], horizontal=True)
+    source = st.radio(
+        "Step 1: Where is your data?",
+        ["Sample data", "PBS data", "Type numbers", "Paste table", "Upload CSV / Excel"],
+        horizontal=True
+    )
     df = None
 
     if source == "PBS data":
         choice = st.selectbox("Dataset", list(PBS_FILES))
         df = load_pbs(PBS_FILES[choice])
         if df is None:
-            st.error(f"{PBS_FILES[choice]} is missing. Upload it to your repository.")
+            st.error(f"{PBS_FILES[choice]} is missing or could not be read. Check your repository data folder.")
             return
         stamp = Path(__file__).parent / "data" / "last_update.txt"
         report = stamp.read_text().strip() if stamp.exists() else "November 2026"
         st.caption(f"Source: Pakistan Bureau of Statistics, Monthly Review on Price Indices, {report}.")
         if "Month" in df.columns:
-            months = list(df["Month"])
-            first, last = st.select_slider("Choose period: from month to month", options=months,
-                                           value=(months[0], months[-1]))
-            df = df.iloc[months.index(first): months.index(last) + 1].reset_index(drop=True)
-            st.caption(f"Using {len(df)} months: {first} to {last}. Statistics below use only these months.")
+            months = list(df["Month"].dropna())
+            if months:
+                first, last = st.select_slider(
+                    "Choose period: from month to month",
+                    options=months,
+                    value=(months[0], months[-1])
+                )
+                first_index = df.index[df["Month"] == first][0]
+                last_index = df.index[df["Month"] == last][0]
+                df = df.loc[first_index:last_index].reset_index(drop=True)
+                st.caption(f"Using {len(df)} months: {first} to {last}. Statistics below use only these months.")
         if "Item" in df.columns:
             st.info("These statistics treat every item equally. They are not the official weighted inflation rate. "
                     "This table lists the item groups and items printed in the PBS Monthly Review, not the complete PBS basket "
                     "(PBS surveys 356 urban and 244 rural items).")
         else:
-            trend = st.multiselect("Trend over time", list(df.columns[1:]), ["National YoY"])
-            if trend:
+            trend = st.multiselect("Trend over time", list(df.columns[1:]), ["National YoY"] if "National YoY" in df.columns[1:] else [])
+            if trend and "Month" in df.columns:
                 st.plotly_chart(px.line(df, x="Month", y=trend, markers=True), use_container_width=True)
     elif source == "Type numbers":
         text = st.text_area("Enter numbers separated by commas or spaces", "45, 52, 58, 61, 61, 67, 70, 74, 82, 95")
@@ -198,16 +218,23 @@ def data_page():
         try:
             if file.name.lower().endswith(".csv"):
                 raw = file.getvalue()
+                df = None
                 for encoding in ("utf-8-sig", "latin-1"):
                     try:
                         df = pd.read_csv(io.BytesIO(raw), sep=None, engine="python", encoding=encoding)
                         break
                     except UnicodeDecodeError:
                         continue
+                if df is None:
+                    st.error("Could not decode this CSV file. Save it as UTF-8 and upload again.")
+                    return
             elif file.name.lower().endswith(".dta"):
                 df = pd.read_stata(file)
             else:
                 book = pd.ExcelFile(file)
+                if not book.sheet_names:
+                    st.error("The Excel workbook has no readable sheets.")
+                    return
                 sheet = st.selectbox("Which sheet?", book.sheet_names) if len(book.sheet_names) > 1 else book.sheet_names[0]
                 df = book.parse(sheet)
         except Exception as error:
@@ -217,13 +244,13 @@ def data_page():
         st.info("This is made-up practice data, not real survey data.")
         df = state.sample_df()
 
-    if df.empty:
+    if df is None or df.empty:
         st.info("No data yet.")
         return
 
     if source == "Upload CSV / Excel":
         df = clean.clean_ui(df)
-        if df.empty:
+        if df is None or df.empty:
             st.warning("No data left after cleaning.")
             return
 
@@ -233,6 +260,9 @@ def data_page():
         st.dataframe(df, use_container_width=True)
 
     columns = [c for c in df.columns if not (source == "PBS data" and c in ("No", "Item", "Month"))]
+    if not columns:
+        st.warning("No analysis columns are available in this dataset.")
+        return
     column = st.selectbox("Step 2: Which column do you want to study?", columns)
     x = df[column].dropna()
     if x.empty:
@@ -256,6 +286,9 @@ def data_page():
         st.warning("Very small sample: graphs and results may be unreliable.")
 
     stats = describe(x)
+    if not stats:
+        st.warning("No valid numeric observations are available.")
+        return
     left, right = st.columns([1, 2])
     with left:
         st.subheader("Descriptive statistics")
@@ -278,7 +311,6 @@ def data_page():
             st.write("Negative skew: the longer tail is on the left.")
         else:
             st.write("Skewness is small (between -0.5 and 0.5, a common rule of thumb).")
-
 
 
 def main():
