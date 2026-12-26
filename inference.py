@@ -1,221 +1,120 @@
-"""Statistical calculations for Student M Statistic.
-Uses SciPy and statsmodels; calculations are separated from UI code.
-"""
-from __future__ import annotations
+"""Step 2: Normal distribution and one-sample Z / t tests with live graphs."""
 import numpy as np
-import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
 from scipy import stats
-import statsmodels.api as sm
-import statsmodels.formula.api as smf
+
+TAILS = {
+    "Two-tailed (H1: mean is different)": "two",
+    "Right-tailed (H1: mean is greater)": "right",
+    "Left-tailed (H1: mean is smaller)": "left",
+}
 
 
-def descriptive_stats(series):
-    x = pd.to_numeric(series, errors="coerce").dropna()
-    n = len(x)
-    if not n:
-        return pd.DataFrame(columns=["Statistic", "Value"])
-    counts = x.value_counts()
-    mode = "No mode" if counts.max() == 1 else ", ".join(f"{v:g}" for v in x.mode())
-    vals = [
-        ("Count (n)", n), ("Mean", x.mean()), ("Median", x.median()), ("Mode", mode),
-        ("Minimum", x.min()), ("Maximum", x.max()), ("Range", x.max()-x.min()),
-        ("Q1", x.quantile(.25)), ("Q3", x.quantile(.75)),
-        ("IQR", x.quantile(.75)-x.quantile(.25)),
-        ("Sample variance", x.var(ddof=1) if n > 1 else np.nan),
-        ("Sample SD", x.std(ddof=1) if n > 1 else np.nan),
-        ("Skewness", x.skew() if n > 2 and x.nunique() > 1 else np.nan),
-        ("Excess kurtosis", x.kurt() if n > 3 and x.nunique() > 1 else np.nan),
-    ]
-    return pd.DataFrame(vals, columns=["Statistic", "Value"])
+def one_sample_test(mean, mu0, sd, n, alpha, tail, use_t):
+    """Return statistic, list of critical values, p-value and degrees of freedom."""
+    df = n - 1 if use_t else None
+    dist = stats.t(df) if use_t else stats.norm()
+    statistic = (mean - mu0) / (sd / np.sqrt(n))
+    if tail == "two":
+        c = dist.ppf(1 - alpha / 2)
+        return statistic, [-c, c], 2 * dist.sf(abs(statistic)), df
+    if tail == "right":
+        return statistic, [dist.ppf(1 - alpha)], dist.sf(statistic), df
+    return statistic, [dist.ppf(alpha)], dist.cdf(statistic), df
 
 
-def frequency_table(series):
-    counts = series.value_counts(dropna=False)
-    out = counts.rename_axis("Category").reset_index(name="Frequency")
-    out["Percent"] = 100*out["Frequency"]/out["Frequency"].sum()
-    return out
+def shade(fig, x, y, mask, name, colour):
+    if mask.any():
+        fig.add_trace(go.Scatter(x=x[mask], y=y[mask], fill="tozeroy", mode="lines",
+                                 line={"color": colour}, name=name))
 
 
-def _alternative_tail(statistic, alternative, cdf, sf):
-    if alternative == "greater":
-        return float(sf(statistic))
-    if alternative == "less":
-        return float(cdf(statistic))
-    return float(2*min(cdf(statistic), sf(statistic)))
+def normal_page():
+    st.subheader("Normal distribution")
+    st.caption("Move the sliders. The orange area is the probability between your two values.")
+    c1, c2 = st.columns(2)
+    mu = c1.slider("Mean (μ)", 0.0, 100.0, 50.0, 1.0)
+    sd = c2.slider("Standard deviation (σ)", 1.0, 25.0, 10.0, 0.5)
+    low, high = st.slider("Find the probability between", 0.0, 100.0, (40.0, 60.0), 1.0)
+
+    x = np.linspace(mu - 4 * sd, mu + 4 * sd, 800)
+    y = stats.norm.pdf(x, mu, sd)
+    fig = go.Figure(go.Scatter(x=x, y=y, name="Normal curve", line={"color": "#4f46e5", "width": 3}))
+    shade(fig, x, y, (x >= low) & (x <= high), "Selected area", "#f59e0b")
+    fig.update_layout(xaxis_title="x", yaxis_title="Density")
+    st.plotly_chart(fig, use_container_width=True)
+
+    p = stats.norm.cdf(high, mu, sd) - stats.norm.cdf(low, mu, sd)
+    st.metric(f"P({low:g} < X < {high:g})", f"{p:.4f}")
+    st.write(f"Z-scores: **{(low - mu) / sd:.2f}** to **{(high - mu) / sd:.2f}**, using z = (x − μ) / σ")
 
 
-def _critical(dist, alpha, alternative):
-    if alternative == "greater":
-        return float(dist.ppf(1-alpha))
-    if alternative == "less":
-        return float(dist.ppf(alpha))
-    return (float(dist.ppf(alpha/2)), float(dist.ppf(1-alpha/2)))
+def test_page():
+    st.subheader("One-sample Z-test and t-test")
+    st.caption("Fill in the boxes. The graph, p-value and decision update by themselves. Red area = critical region.")
+    test = st.radio("Test", ["Z-test (population SD known)", "t-test (population SD unknown)"])
+    use_t = test.startswith("t")
+    c1, c2, c3 = st.columns(3)
+    mu0 = c1.number_input("Hypothesised mean (μ₀)", value=50.0)
+    mean = c2.number_input("Sample mean (x̄)", value=53.6)
+    sd = c3.number_input("Sample SD (s)" if use_t else "Population SD (σ)", min_value=0.0001, value=10.0)
+    n = c1.number_input("Sample size (n)", min_value=2, value=25, step=1)
+    alpha = c2.selectbox("Significance level (α)", [0.01, 0.05, 0.10], index=1)
+    tail = TAILS[c3.selectbox("Alternative hypothesis", list(TAILS), help="Choose this before seeing the result.")]
+
+    statistic, critical, p, df = one_sample_test(mean, mu0, sd, int(n), alpha, tail, use_t)
+    dist = stats.t(df) if use_t else stats.norm()
+    letter = "t" if use_t else "z"
+
+    edge = max(4.0, abs(statistic) + 1, max(abs(c) for c in critical) + 1)
+    edge = min(edge, 12.0)
+    x = np.linspace(-edge, edge, 1200)
+    y = dist.pdf(x)
+    fig = go.Figure(go.Scatter(x=x, y=y, name=f"{letter} curve", line={"color": "#4f46e5", "width": 3}))
+    if tail in ("two", "left"):
+        shade(fig, x, y, x <= critical[0], "Critical region", "#ef4444")
+    if tail in ("two", "right"):
+        shade(fig, x, y, x >= critical[-1], "Critical region", "#ef4444")
+    if abs(statistic) <= edge:
+        fig.add_vline(x=statistic, line_dash="dash", annotation_text=f"{letter} = {statistic:.3f}")
+    else:
+        st.caption("The test statistic lies beyond the edge of the graph.")
+    st.plotly_chart(fig, use_container_width=True)
+
+    m1, m2, m3 = st.columns(3)
+    m1.metric(f"{letter} statistic", f"{statistic:.3f}")
+    m2.metric("Critical value", ("±" if tail == "two" else "") + f"{critical[-1]:.3f}")
+    m3.metric("p-value", "< 0.0001" if p < 0.0001 else f"{p:.4f}")
+
+    if p <= alpha:
+        st.success(f"Reject H₀ at α = {alpha}: the data give evidence for H1.")
+    else:
+        st.info(f"Do not reject H₀ at α = {alpha}: there is not enough evidence. This does not prove H₀ is true.")
+
+    with st.expander("Step-by-step working", expanded=True):
+        st.write(f"Standard error = {sd:g} / √{int(n)} = **{sd / np.sqrt(n):.4f}**")
+        st.write(f"{letter} = ({mean:g} − {mu0:g}) / {sd / np.sqrt(n):.4f} = **{statistic:.4f}**")
+        if use_t:
+            st.write(f"Degrees of freedom = n − 1 = **{df}**")
+    st.caption("Assumes a random sample, and a normal population or a large enough sample.")
 
 
-def _decision(p, alpha):
-    return "Reject H₀" if p <= alpha else "Fail to reject H₀"
+def t_animation_page():
+    st.subheader("Watch t approach the Normal curve")
+    st.write("Press **Play**. As degrees of freedom grow, the t curve gets closer to Normal.")
+    x = np.linspace(-5, 5, 400)
+    dfs = [1, 2, 3, 5, 8, 12, 20, 30, 60, 120]
+    normal = go.Scatter(x=x, y=stats.norm.pdf(x), name="Normal", line={"dash": "dash", "color": "#f59e0b"})
 
+    def curve(d):
+        return go.Scatter(x=x, y=stats.t.pdf(x, d), name="t", line={"color": "#4f46e5", "width": 3})
 
-def one_sample_z(data, mu0, sigma, alternative="two-sided", alpha=.05):
-    x = pd.to_numeric(pd.Series(data), errors="coerce").dropna().to_numpy()
-    if len(x) < 1 or sigma <= 0:
-        raise ValueError("At least one observation and a positive known population SD are required.")
-    z = (x.mean()-mu0)/(sigma/np.sqrt(len(x)))
-    p = _alternative_tail(z, alternative, stats.norm.cdf, stats.norm.sf)
-    crit = _critical(stats.norm, alpha, alternative)
-    region = (f"z < {crit:.4f}" if alternative=="less" else
-              f"z > {crit:.4f}" if alternative=="greater" else
-              f"z < {crit[0]:.4f} or z > {crit[1]:.4f}")
-    return {"test_name":"One-sample Z test", "statistic":float(z), "p_value":p,
-            "critical_value":crit, "decision":_decision(p,alpha),
-            "critical_region":region,
-            "h0":f"μ = {mu0}", "h1":f"μ {'≠' if alternative=='two-sided' else '>' if alternative=='greater' else '<'} {mu0}",
-            "interpretation":f"At α={alpha}, the p-value is {'at most' if p<=alpha else 'greater than'} α. " +
-             ("There is statistically significant evidence against H₀." if p<=alpha else "There is insufficient evidence to reject H₀.")}
-
-
-def one_sample_t(data, mu0, alternative="two-sided", alpha=.05):
-    x = pd.to_numeric(pd.Series(data), errors="coerce").dropna().to_numpy()
-    if len(x) < 2:
-        raise ValueError("A one-sample t-test requires at least two valid observations.")
-    res = stats.ttest_1samp(x, popmean=mu0, alternative=alternative)
-    df = len(x)-1
-    dist = stats.t(df)
-    crit = _critical(dist, alpha, alternative)
-    region = (f"t < {crit:.4f}" if alternative=="less" else
-              f"t > {crit:.4f}" if alternative=="greater" else
-              f"t < {crit[0]:.4f} or t > {crit[1]:.4f}")
-    p=float(res.pvalue)
-    return {"test_name":"One-sample t test", "statistic":float(res.statistic), "p_value":p,
-            "critical_value":crit, "decision":_decision(p,alpha), "critical_region":region,
-            "h0":f"μ = {mu0}", "h1":f"μ {'≠' if alternative=='two-sided' else '>' if alternative=='greater' else '<'} {mu0}",
-            "interpretation":f"Degrees of freedom = {df}. " +
-             ("Reject H₀ at the selected significance level." if p<=alpha else "Fail to reject H₀ at the selected significance level.")}
-
-
-def independent_t(a, b, equal_var=False, alternative="two-sided", alpha=.05):
-    x=pd.to_numeric(pd.Series(a),errors="coerce").dropna().to_numpy()
-    y=pd.to_numeric(pd.Series(b),errors="coerce").dropna().to_numpy()
-    if len(x)<2 or len(y)<2: raise ValueError("Each group needs at least two valid observations.")
-    res=stats.ttest_ind(x,y,equal_var=equal_var,alternative=alternative)
-    dfree=(len(x)+len(y)-2 if equal_var else
-           (x.var(ddof=1)/len(x)+y.var(ddof=1)/len(y))**2 /
-           ((x.var(ddof=1)/len(x))**2/(len(x)-1)+(y.var(ddof=1)/len(y))**2/(len(y)-1)))
-    dist=stats.t(dfree); crit=_critical(dist,alpha,alternative); p=float(res.pvalue)
-    region=(f"t < {crit:.4f}" if alternative=="less" else f"t > {crit:.4f}" if alternative=="greater"
-            else f"t < {crit[0]:.4f} or t > {crit[1]:.4f}")
-    return {"test_name":"Independent two-sample t test (Welch)" if not equal_var else "Pooled independent t test",
-            "statistic":float(res.statistic),"p_value":p,"critical_value":crit,
-            "decision":_decision(p,alpha),"critical_region":region,
-            "h0":"The two population means are equal","h1":"The two population means differ (or follow selected tail)",
-            "interpretation":f"Approximate degrees of freedom = {dfree:.2f}. "+("Evidence of a group mean difference." if p<=alpha else "Insufficient evidence of a group mean difference.")}
-
-
-def paired_t(a,b,alpha=.05):
-    pair=pd.concat([pd.to_numeric(pd.Series(a),errors="coerce").reset_index(drop=True),pd.to_numeric(pd.Series(b),errors="coerce").reset_index(drop=True)],axis=1).dropna()
-    if len(pair)<2: raise ValueError("At least two complete pairs are required.")
-    res=stats.ttest_rel(pair.iloc[:,0],pair.iloc[:,1])
-    dfree=len(pair)-1; crit=stats.t.ppf(1-alpha/2,dfree); p=float(res.pvalue)
-    return {"test_name":"Paired t test","statistic":float(res.statistic),"p_value":p,
-            "critical_value":(-float(crit),float(crit)),"decision":_decision(p,alpha),
-            "critical_region":f"|t| > {crit:.4f}","h0":"Mean paired difference = 0",
-            "h1":"Mean paired difference ≠ 0",
-            "interpretation":"The test analyzes within-pair differences; pairs must be correctly matched."}
-
-
-def chi_square_gof(observed, alpha=.05):
-    obs=np.asarray(observed,dtype=float)
-    if len(obs)<2 or np.any(obs<0) or obs.sum()<=0: raise ValueError("Need at least two categories with positive total count.")
-    exp=np.repeat(obs.sum()/len(obs),len(obs))
-    res=stats.chisquare(obs,f_exp=exp); dfree=len(obs)-1; crit=stats.chi2.ppf(1-alpha,dfree); p=float(res.pvalue)
-    return {"test_name":"Chi-square goodness-of-fit (equal expected proportions)",
-            "statistic":float(res.statistic),"p_value":p,"critical_value":float(crit),
-            "decision":_decision(p,alpha), "critical_region":f"χ² > {crit:.4f}",
-            "h0":"Observed category proportions follow equal expected proportions",
-            "h1":"At least one category proportion differs",
-            "interpretation":"Expected frequencies are equal across categories. Ensure expected counts are sufficiently large."}
-
-
-def chi_square_independence(a,b,alpha=.05):
-    table=pd.crosstab(a,b)
-    if table.shape[0]<2 or table.shape[1]<2: raise ValueError("Both variables need at least two observed categories.")
-    chi,p,dfree,expected=stats.chi2_contingency(table, correction=False)
-    crit=stats.chi2.ppf(1-alpha,dfree)
-    return {"test_name":"Chi-square test of independence","statistic":float(chi),
-            "p_value":float(p),"critical_value":float(crit),"decision":_decision(float(p),alpha),
-            "critical_region":f"χ² > {crit:.4f}","h0":"The two categorical variables are independent",
-            "h1":"The two categorical variables are associated",
-            "interpretation":f"Contingency table size {table.shape[0]}×{table.shape[1]}. Check expected cell counts; small expected counts may require an exact/Monte Carlo method."}
-
-
-def one_way_anova(groups,alpha=.05):
-    vals=[np.asarray(g,dtype=float) for g in groups if len(g)>0]
-    if len(vals)<2 or any(len(g)<2 for g in vals): raise ValueError("ANOVA requires at least two groups and at least two observations per group.")
-    res=stats.f_oneway(*vals); dfn=len(vals)-1; dfd=sum(map(len,vals))-len(vals)
-    crit=stats.f.ppf(1-alpha,dfn,dfd); p=float(res.pvalue)
-    return {"test_name":"One-way ANOVA","statistic":float(res.statistic),"p_value":p,
-            "critical_value":float(crit),"decision":_decision(p,alpha),
-            "critical_region":f"F > {crit:.4f}","h0":"All group population means are equal",
-            "h1":"At least one group population mean differs",
-            "interpretation":"A significant result indicates at least one mean differs; use suitable post-hoc comparisons to identify which groups."}
-
-
-def mean_ci(data, level=.95):
-    x=pd.to_numeric(pd.Series(data),errors="coerce").dropna().to_numpy()
-    if len(x)<2: raise ValueError("At least two observations are required.")
-    mean=x.mean(); se=stats.sem(x); q=stats.t.ppf((1+level)/2,len(x)-1)
-    return {"estimate":float(mean),"lower":float(mean-q*se),"upper":float(mean+q*se),
-            "interpretation":f"A {level:.0%} confidence interval for the population mean, assuming an appropriate sampling design and t-interval conditions."}
-
-
-def proportion_ci(data,success,level=.95):
-    s=data.dropna(); n=len(s)
-    if n==0: raise ValueError("No valid observations.")
-    count=int((s.astype(str)==str(success)).sum()); p=count/n
-    z=stats.norm.ppf((1+level)/2)
-    # Wilson score interval
-    den=1+z*z/n
-    centre=(p+z*z/(2*n))/den
-    half=z*np.sqrt(p*(1-p)/n+z*z/(4*n*n))/den
-    return {"estimate":float(p),"lower":float(max(0,centre-half)),"upper":float(min(1,centre+half)),
-            "interpretation":f"Wilson score {level:.0%} confidence interval for the proportion of rows equal to '{success}'."}
-
-
-def simulate_sample_means(data,n,reps=1000,seed=123):
-    x=np.asarray(data,dtype=float)
-    if len(x)<n or n<1: raise ValueError("Sample size must be positive and no larger than source data.")
-    rng=np.random.default_rng(seed)
-    return np.array([rng.choice(x,size=n,replace=True).mean() for _ in range(reps)])
-
-
-# Distribution functions
-def normal_pdf(x,mu=0,sigma=1): return stats.norm.pdf(x,loc=mu,scale=sigma)
-def normal_probability(a,b,mu=0,sigma=1): return float(stats.norm.cdf(b,mu,sigma)-stats.norm.cdf(a,mu,sigma))
-def t_pdf(x,df): return stats.t.pdf(x,df)
-def t_two_tail(t,df): return float(2*stats.t.sf(abs(t),df))
-def binom_pmf(k,n,p): return stats.binom.pmf(k,n,p)
-def binom_cdf(k,n,p): return float(stats.binom.cdf(k,n,p))
-def poisson_pmf(k,mu): return stats.poisson.pmf(k,mu)
-def poisson_cdf(k,mu): return float(stats.poisson.cdf(k,mu))
-def exponential_pdf(x,rate): return stats.expon.pdf(x,scale=1/rate)
-def exponential_cdf(x,rate): return float(stats.expon.cdf(x,scale=1/rate))
-def uniform_pdf(x,a,b): return stats.uniform.pdf(x,loc=a,scale=b-a)
-def uniform_probability(a,b,low,high):
-    return float(max(0,min(b,high)-max(a,low))/(high-low))
-def chi2_pdf(x,df): return stats.chi2.pdf(x,df)
-def chi2_sf(x,df): return float(stats.chi2.sf(x,df))
-def f_pdf(x,d1,d2): return stats.f.pdf(x,d1,d2)
-def f_sf(x,d1,d2): return float(stats.f.sf(x,d1,d2))
-
-
-def ols_regression(df, y, xs):
-    cols=[y]+list(xs)
-    work=df[cols].apply(pd.to_numeric,errors="coerce").dropna()
-    if len(work)<=len(xs)+1: raise ValueError("Not enough complete observations for the selected predictors.")
-    X=sm.add_constant(work[list(xs)],has_constant="add")
-    model=sm.OLS(work[y],X).fit()
-    coef=pd.DataFrame({"Term":model.params.index,"Coefficient":model.params.values,
-                       "Std. Error":model.bse.values,"t":model.tvalues.values,
-                       "p-value":model.pvalues.values})
-    return {"r_squared":float(model.rsquared),"adjusted_r_squared":float(model.rsquared_adj),
-            "summary":model.summary().as_text(),"coefficients":coef}
+    frames = [go.Frame(data=[normal, curve(d)], name=str(d),
+                       layout={"title": {"text": f"Degrees of freedom = {d}"}}) for d in dfs]
+    play = {"label": "▶ Play", "method": "animate",
+            "args": [None, {"frame": {"duration": 700, "redraw": True}, "fromcurrent": False}]}
+    fig = go.Figure(data=[normal, curve(1)], frames=frames)
+    fig.update_layout(title="Degrees of freedom = 1", yaxis_range=[0, 0.43],
+                      updatemenus=[{"type": "buttons", "buttons": [play]}])
+    st.plotly_chart(fig, use_container_width=True)
