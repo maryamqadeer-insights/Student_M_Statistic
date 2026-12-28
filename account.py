@@ -113,7 +113,7 @@ def score_ui(score, total):
 
 # ---------- AI tutor ----------
 def tutor_page():
-    st.subheader("🤖 AI Statistics Tutor")
+    st.subheader("🤖 Statistics Help Desk")
     if not cloud.groq_ready():
         st.info("The AI tutor is not connected yet. The app owner needs to add the Groq key in Streamlit Secrets. "
                 "Meanwhile, use **Which test should I use?** in the Learn section.")

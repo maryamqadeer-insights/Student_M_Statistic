@@ -34,7 +34,7 @@ STYLE = """
 </style>
 """
 HEADER = """
-<div class="hero"><h1>📊 Student M Statistics</h1><p>Click, see, understand. &nbsp;·&nbsp; Created with ❤️ by Maryam Qadeer</p></div>
+<div class="hero"><h1>📊 Student M Statistic</h1><p>Better, Data, In, Smart, Insights, out. &nbsp;·&nbsp; Created with ❤️ by Maryam Qadeer</p></div>
 """
 
 
@@ -75,7 +75,7 @@ def parse_numbers(text):
 
 def describe(x):
     """Sample statistics for a numeric Series with no missing values."""
-    x = pd.to_numeric(pd.Series(x), errors="coerce").replace([float("inf"), -float("inf")], pd.NA).dropna()
+    x = pd.to_numeric(pd.Series(x), errors="coerce").replace([float("inf"), -float("inf")], float("nan")).dropna()
     n = len(x)
     if n == 0:
         return {}
@@ -142,7 +142,7 @@ def home_page():
          ("📝", "Learning Space", "Which test to use, notes, formula sheet, quiz.", "Ready"),
          ("🇵🇰", "PBS Data Hub", "PBS and SBP datasets and dashboards: how to import and analyse them.", "Ready")],
         [("👩‍🎓", "Accounts (optional)", "Save notes and quiz scores. Needs Supabase keys.", "Ready"),
-         ("🤖", "AI Statistics Tutor", "Ask questions in simple language. Needs a Groq key.", "Ready"),
+         ("🤖", "Statistics Help Desk", "Ask questions in simple language. Needs a Groq key.", "Ready"),
          ("🔄", "PBS Auto-update", "Automatic monthly refresh of PBS tables.", "Coming soon")],
     ]
     for row in rows:
@@ -341,7 +341,7 @@ def main():
             P(learn.notes_page, title="Notes, formulas, quiz", icon="📝", url_path="notes"),
             P(learn.sources_page, title="PBS Data Hub", icon="🇵🇰", url_path="sources")],
         "Account and AI": [
-            P(account.tutor_page, title="AI Statistics Tutor", icon="🤖", url_path="ai-tutor"),
+            P(account.tutor_page, title="Statistics Help Desk", icon="🤖", url_path="ai-tutor"),
             P(account.account_page, title="My account", icon="👤", url_path="account")],
     })
     st.sidebar.caption("Created with ❤️ by Maryam Qadeer")
