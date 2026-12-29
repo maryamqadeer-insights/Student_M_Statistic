@@ -1,6 +1,7 @@
 """Account page, saved notes and scores (Supabase), and the AI tutor (Groq)."""
 import re
 
+import pandas as pd
 import streamlit as st
 
 import cloud
@@ -31,21 +32,28 @@ def account_page():
         profile = _safe(cloud.load_profile) or {}
         st.success(f"Signed in as **{user['email']}**")
         role = profile.get("role", "student")
-        st.write(f"Name: **{profile.get('full_name') or '(not set)'}**   ·   Role: **{role}**")
-        roll = st.text_input("Roll number (optional, helps your teacher find you)", value=profile.get("roll_no") or "", max_chars=30)
-        if st.button("Save roll number") and _safe(cloud.table_update, "profiles", user["token"], f"id=eq.{user['user_id']}",
-                                                     {"roll_no": roll.strip() or None}) is not None:
-            st.success("Saved.")
-        if profile.get("requested_role") == "teacher" and role != "teacher":
-            st.info("Your teacher request is waiting for approval. You can use the student features meanwhile.")
-        st.write("While you are signed in you can save notes and quiz scores, join classes (Classes → My classes) and, for approved teachers, manage attendance and marks (Classes → Teacher desk).")
+        status = profile.get("approval_status", "approved" if role == "admin" else "pending")
+        st.write(f"Name: **{profile.get('full_name') or '(not set)'}** · Role: **{role.title()}**")
+        st.write(f"Account approval: **{status.title()}**")
+        if role == "student":
+            roll = st.text_input("Student roll number (optional)", value=profile.get("roll_no") or "", max_chars=30)
+            if st.button("Save student profile"):
+                result = _safe(cloud.table_update, "profiles", user["token"], f"id=eq.{user['user_id']}",
+                               {"roll_no": roll.strip() or None})
+                if result is not None: st.success("Student profile saved.")
+        if status == "pending":
+            st.info("Your account is registered and waiting for Creator approval. Teacher tools remain locked until approval.")
+        elif status == "rejected":
+            st.error("Your account request was not approved. Contact the platform support email.")
+        elif role == "admin":
+            st.success("You have Creator / Admin access.")
+        st.write("Your account lets you save notes and quiz scores. Approved students can join classes; approved teachers can manage their own classes.")
         if st.button("Sign out"):
             st.session_state.pop("user", None)
             st.rerun()
         return
 
-    st.caption("An account is optional. It only lets you save notes and quiz scores. We ask for your name, email and a password. "
-               "Do not use a password you use anywhere else.")
+    st.caption("Create an account with your own email. New registrations require Creator approval before class features are enabled. Never share your password or verification code.")
     sign_in_tab, sign_up_tab = st.tabs(["Sign in", "Create account"])
     with sign_in_tab:
         email = st.text_input("Email", key="si_email")
@@ -79,14 +87,14 @@ def account_page():
         name = st.text_input("Full name", key="su_name", max_chars=100)
         email = st.text_input("Email", key="su_email")
         password = st.text_input("Password (at least 8 characters)", type="password", key="su_pw")
-        teacher = st.checkbox("I am a teacher (my request must be approved before I get teacher features)")
+        teacher = st.radio("I am registering as", ["Student", "Teacher"], horizontal=True) == "Teacher"
         if st.button("Create account", type="primary"):
             if not name.strip() or not EMAIL.match(email.strip()):
                 st.warning("Enter your name and a valid email.")
             elif len(password) < 8:
                 st.warning("The password needs at least 8 characters.")
             elif _safe(cloud.sign_up, email.strip(), password, name.strip(), teacher) is not None:
-                st.success("Account created. If the app asks you to confirm your email, open the email we sent and click the link, then sign in.")
+                st.success("Registration submitted. Verify your email if prompted, then wait for Creator approval.")
 
 
 def sidebar_status():
@@ -97,7 +105,7 @@ def sidebar_status():
     if user:
         st.sidebar.caption(f"👤 Signed in: {user['email']}")
     else:
-        st.sidebar.caption("👤 Not signed in. Open Account and AI → My account.")
+        st.sidebar.caption("👤 Not signed in · use Sign In / Create Account above")
 
 
 # ---------- Notes and scores inside the Learn page ----------
@@ -180,3 +188,57 @@ def tutor_page():
     if history and st.button("Clear conversation"):
         st.session_state["tutor_chat"] = []
         st.rerun()
+
+
+# ---------- Creator / Admin approval panel ----------
+def admin_page():
+    st.subheader("🛡️ Creator / Admin panel")
+    if not cloud.supabase_ready():
+        st.warning("Supabase is not connected. Configure the project secrets and run the supplied admin migration first.")
+        return
+    user = cloud.current_user()
+    if not user:
+        st.info("Sign in with the Creator account to manage registrations.")
+        return
+    profile = _safe(cloud.load_profile) or {}
+    if profile.get("role") != "admin":
+        st.error("Access denied. This page is restricted to the designated Creator account.")
+        return
+    st.success("Creator access verified.")
+    rows = _safe(cloud.table_get, "profiles", user["token"],
+                 "select=id,email,full_name,role,requested_role,approval_status,roll_no,created_at&order=created_at.desc&limit=500") or []
+    if not rows:
+        st.info("No registered accounts were returned. Check that the admin SQL migration has been applied.")
+        return
+    frame = pd.DataFrame(rows)
+    pending = frame[frame["approval_status"].fillna("pending") == "pending"]
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Registered accounts", len(frame))
+    c2.metric("Pending approval", len(pending))
+    c3.metric("Approved", int((frame["approval_status"] == "approved").sum()))
+    st.markdown("#### Pending account requests")
+    if pending.empty:
+        st.info("There are no pending requests.")
+    else:
+        for row in pending.to_dict("records"):
+            with st.container(border=True):
+                st.markdown(f"**{row.get('full_name') or 'Name not provided'}** · {row.get('email') or 'Email unavailable'}")
+                st.caption(f"Requested role: {row.get('requested_role') or 'student'} · Registered: {str(row.get('created_at') or '')[:19]}")
+                desired = st.selectbox("Approve as", ["student", "teacher"],
+                                       index=1 if row.get("requested_role") == "teacher" else 0,
+                                       key=f"admin_role_{row['id']}")
+                a, b = st.columns(2)
+                if a.button("Approve account", key=f"approve_{row['id']}", type="primary", use_container_width=True):
+                    result = _safe(cloud.table_update, "profiles", user["token"], f"id=eq.{row['id']}",
+                                   {"role": desired, "approval_status": "approved"})
+                    if result is not None:
+                        st.success("Account approved."); st.rerun()
+                if b.button("Reject request", key=f"reject_{row['id']}", use_container_width=True):
+                    result = _safe(cloud.table_update, "profiles", user["token"], f"id=eq.{row['id']}",
+                                   {"approval_status": "rejected", "role": "student"})
+                    if result is not None:
+                        st.warning("Request rejected."); st.rerun()
+    st.markdown("#### All registered accounts")
+    display = frame[[c for c in ["full_name", "email", "requested_role", "role", "approval_status", "roll_no", "created_at"] if c in frame.columns]].copy()
+    st.dataframe(display, use_container_width=True, hide_index=True)
+    st.caption("This panel lists registered accounts. Email verification is managed separately by Supabase Authentication; it is not the same as Creator approval.")

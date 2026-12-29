@@ -35,7 +35,7 @@ STYLE = """
 </style>
 """
 HEADER = """
-<div class="hero"><h1>📊 Student M Statistic</h1><p>Better Data In Smart Insights out.
+<div class="hero"><h1>📊 Student M Statistics</h1><p>Better Data In · Smart Insights Out.
  &nbsp;·&nbsp; Created with ❤️ by Maryam Qadeer</p></div>
 """
 
@@ -112,255 +112,193 @@ PAGES = {}   # filled in main(); lets dashboard cards link to pages
 
 
 def card(icon, title, text, status, key=None):
-    st.markdown(
-        f'<div class="card"><div class="icon">{icon}</div><h4>{title}</h4><p>{text}</p>'
-        f'<span class="tag {"live" if status == "Ready" else "soon"}">{status}</span></div>',
-        unsafe_allow_html=True)
+    st.markdown(f'<div class="card"><div class="icon">{icon}</div><h4>{title}</h4><p>{text}</p><span class="tag {"live" if status == "Ready" else "soon"}">{status}</span></div>', unsafe_allow_html=True)
     if key and key in PAGES:
-        st.page_link(PAGES[key], label="Open →", use_container_width=True)
+        st.page_link(PAGES[key], label=f"Go to {title} →", use_container_width=True)
 
 
 def home_page():
     st.subheader("Dashboard")
+    st.caption("Choose a workspace. Select a section title to open it directly.")
     latest = load_pbs("inflation_monthly.csv")
     if latest is not None and not latest.empty and st.toggle("Show latest PBS inflation figures"):
         last = latest.iloc[-1]
         required = ["Month", "National YoY", "Urban YoY", "Rural YoY", "WPI YoY"]
         if all(column in latest.columns for column in required):
-            m1, m2, m3, m4 = st.columns(4)
-            m1.metric(f"National inflation, {last['Month']}", f"{last['National YoY']}%")
-            m2.metric("Urban inflation", f"{last['Urban YoY']}%")
-            m3.metric("Rural inflation", f"{last['Rural YoY']}%")
-            m4.metric("Wholesale (WPI)", f"{last['WPI YoY']}%")
-        else:
-            st.warning("The PBS inflation file is missing one or more expected columns.")
-        st.caption("Source: Pakistan Bureau of Statistics, Monthly Review on Price Indices, November 2026 (year-on-year).")
-
-    st.markdown("### Catalogue of sections")
-    st.caption("Use the menu on the left to open any section marked Ready.")
-    rows = [
-        [("📊", "Data and Descriptive Statistics", "Type, paste, upload or choose PBS data. Automatic cleaning, mean, SD, graphs.", "Ready", "data"),
-         ("🔔", "Probability and Distributions", "Normal, t, chi-square, F, binomial, Poisson. Bayes and counting.", "Ready", "dist"),
-         ("🧪", "Statistical Inference", "Z, t, two-sample, paired, ANOVA, chi-square, non-parametric tests.", "Ready", "htests")],
-        [("🎲", "Sampling and Confidence Intervals", "Animated CLT, confidence intervals and coverage simulation.", "Ready", "clt"),
-         ("📉", "Regression and Correlation", "Correlation, multiple regression, diagnostics.", "Ready", "regression"),
-         ("🕒", "Time Series", "Trend, moving average, forecasting, seasonality.", "Ready", "ts")],
-        [("🎨", "Visualization Studio", "13 chart types: histogram, box, violin, bar, pie, donut, scatter, bubble, line, area, heatmap, pair plot.", "Ready", "visual"),
-         ("📝", "Learning Space", "Which test to use, notes, formula sheet, quiz.", "Ready", "guide"),
-         ("🇵🇰", "PBS Data Hub", "PBS and SBP datasets and dashboards: how to import and analyse them.", "Ready", "hub")],
-        [("👩‍🎓", "Accounts (optional)", "Sign in, reset password, save notes and quiz scores. Needs Supabase keys.", "Ready", "account"),
-         ("🤖", "Statistics Help Desk", "Ask questions in simple language. Needs a Groq key.", "Ready", "tutor"),
-         ("🔄", "PBS Auto-update", "Automatic monthly refresh of PBS tables.", "Coming soon")],
-        [("🎓", "My Classes (students)", "Join a class, see timetable, attendance and marks.", "Ready", "student"),
-         ("👩‍🏫", "Teacher Desk", "Classes, timetable, attendance, marks and class statistics.", "Ready", "teacher")],
+            cols = st.columns(4)
+            for col, label, field in zip(cols, ["National", "Urban", "Rural", "Wholesale (WPI)"], required[1:]):
+                col.metric(f"{label} · {last['Month']}", f"{last[field]}%")
+        st.caption("Source: Pakistan Bureau of Statistics dataset included with this project.")
+    sections = [
+        ("📁", "Data Management", "Import, enter, paste or select datasets before analysis.", "Ready", "manage_data"),
+        ("📊", "Data & Descriptive Statistics", "Explore distributions, summaries and descriptive measures.", "Ready", "data"),
+        ("🔔", "Probability & Distributions", "Normal, t, chi-square, F, binomial, Poisson and Bayes.", "Ready", "dist"),
+        ("🧪", "Statistical Inference", "Z, t, ANOVA, chi-square and non-parametric tests.", "Ready", "htests"),
+        ("🎲", "Sampling & Confidence Intervals", "Sampling distributions, CLT and confidence intervals.", "Ready", "clt"),
+        ("📉", "Regression & Correlation", "Relationships, regression and diagnostics.", "Ready", "regression"),
+        ("🕒", "Time Series", "Trend, moving averages, seasonality and forecasting.", "Ready", "ts"),
+        ("🎨", "Visualization Studio", "Create charts from the active dataset.", "Ready", "visual"),
+        ("📝", "Learning Space", "Test selection, notes, formulas and quizzes.", "Ready", "guide"),
+        ("🇵🇰", "PBS / SBP Data Hub", "Explore available official-data resources and included datasets.", "Ready", "hub"),
+        ("🎓", "My Classes", "Join classes and view timetable, attendance and marks.", "Ready", "student"),
+        ("👩‍🏫", "Teacher Desk", "Manage classes, timetable, attendance and assessments.", "Ready", "teacher"),
+        ("🤖", "Statistics Help Desk", "Ask questions about statistical concepts.", "Ready", "tutor"),
     ]
-    for row in rows:
-        for col, item in zip(st.columns(3), row):
+    for offset in range(0, len(sections), 3):
+        cols = st.columns(3)
+        for col, item in zip(cols, sections[offset:offset+3]):
             with col:
                 card(*item)
 
 
-def data_page():
-    st.subheader("📈 Data and statistics")
-    st.caption("Follow the steps below, from top to bottom.")
-    source = st.radio(
-        "Step 1: Where is your data?",
-        ["Sample data", "PBS data", "Type numbers", "Paste table", "Upload CSV / Excel"],
-        horizontal=True
-    )
-    df = None
-
-    if source == "PBS data":
-        choice = st.selectbox("Dataset", list(PBS_FILES))
-        df = load_pbs(PBS_FILES[choice])
+def data_management_page():
+    st.subheader("📁 Data Management")
+    st.caption("Choose one source, preview it, then load it into the shared analysis workspace.")
+    source = st.radio("Choose your data source", ["Sample dataset", "PBS dataset", "SBP dataset upload", "Type numbers", "Paste a table", "Upload CSV / Excel / Stata"], horizontal=False)
+    df, source_name = None, source
+    if source == "PBS dataset":
+        choice = st.selectbox("Select an included PBS dataset", list(PBS_FILES))
+        df = load_pbs(PBS_FILES[choice]); source_name = f"PBS: {choice}"
         if df is None:
-            st.error(f"{PBS_FILES[choice]} is missing or could not be read. Check your repository data folder.")
-            return
-        stamp = Path(__file__).parent / "data" / "last_update.txt"
-        report = stamp.read_text().strip() if stamp.exists() else "November 2026"
-        st.caption(f"Source: Pakistan Bureau of Statistics, Monthly Review on Price Indices, {report}.")
-        if "Month" in df.columns:
-            months = list(df["Month"].dropna())
-            if months:
-                first, last = st.select_slider(
-                    "Choose period: from month to month",
-                    options=months,
-                    value=(months[0], months[-1])
-                )
-                first_index = df.index[df["Month"] == first][0]
-                last_index = df.index[df["Month"] == last][0]
-                df = df.loc[first_index:last_index].reset_index(drop=True)
-                st.caption(f"Using {len(df)} months: {first} to {last}. Statistics below use only these months.")
-        if "Item" in df.columns:
-            st.info("These statistics treat every item equally. They are not the official weighted inflation rate. "
-                    "This table lists the item groups and items printed in the PBS Monthly Review, not the complete PBS basket "
-                    "(PBS surveys 356 urban and 244 rural items).")
-        else:
-            trend = st.multiselect("Trend over time", list(df.columns[1:]), ["National YoY"] if "National YoY" in df.columns[1:] else [])
-            if trend and "Month" in df.columns:
-                st.plotly_chart(px.line(df, x="Month", y=trend, markers=True), use_container_width=True)
+            st.error("Dataset file is unavailable in the app's data folder."); return
+        st.caption("This is a bundled dataset snapshot. Check its source and update date before formal research use.")
     elif source == "Type numbers":
-        text = st.text_area("Enter numbers separated by commas or spaces", "45, 52, 58, 61, 61, 67, 70, 74, 82, 95")
-        numbers, bad = parse_numbers(text)
-        if bad:
-            st.warning("Ignored (not numbers): " + ", ".join(bad))
-        df = pd.DataFrame({"Value": numbers})
-    elif source == "Paste table":
-        st.caption("Copy cells from Excel or Google Sheets (with the header row) and paste them here. You can also edit the table below.")
-        text = st.text_area("Paste here", "Name\tMarks\tHours\nAli\t72\t4\nSara\t85\t6\nHina\t64\t3\nBilal\t90\t7", height=150)
+        raw = st.text_area("Enter numbers separated by commas, spaces or new lines", "45, 52, 58, 61, 61, 67, 70, 74, 82, 95", height=130)
+        values, bad = parse_numbers(raw)
+        if bad: st.warning("These entries are not numeric and will be ignored: " + ", ".join(bad))
+        df = pd.DataFrame({"Value": values})
+    elif source == "Paste a table":
+        raw = st.text_area("Paste cells copied from Excel / Google Sheets (include column headings)", "Name\tMarks\tHours\nAli\t72\t4\nSara\t85\t6\nHina\t64\t3", height=160)
         try:
-            sep = "\t" if "\t" in text else None
-            parsed = pd.read_csv(io.StringIO(text), sep=sep, engine="python")
-        except Exception:
-            st.error("Could not read the pasted table. Make sure the first row holds column names.")
-            return
-        df = st.data_editor(parsed, num_rows="dynamic", use_container_width=True)
-        for c in df.columns:
-            converted = pd.to_numeric(df[c], errors="coerce")
-            if converted.notna().sum() == df[c].notna().sum():
-                df[c] = converted
-    elif source == "Upload CSV / Excel":
-        file = st.file_uploader("Upload a file", type=["csv", "xlsx", "dta"])
-        if file is None:
-            st.info("Upload a file to begin. The first row should hold column names.")
-            return
+            df = pd.read_csv(io.StringIO(raw), sep="\t" if "\t" in raw else None, engine="python")
+            df = st.data_editor(df, num_rows="dynamic", use_container_width=True)
+        except Exception as exc:
+            st.error(f"Could not parse this table: {exc}"); return
+    elif source in ("Upload CSV / Excel / Stata", "SBP dataset upload"):
+        if source == "SBP dataset upload":
+            st.info("Upload a dataset downloaded from the State Bank of Pakistan. The file will be loaded into the same analysis workspace; live API integration is not configured in this version.")
+        else:
+            st.caption("You can upload your own file or an official PBS / SBP dataset.")
+        uploaded = st.file_uploader("Choose a data file", type=["csv", "xlsx", "xls", "dta"])
+        if uploaded is None:
+            st.info("Supported formats: CSV, Excel and Stata (.dta). The file is processed in this session."); return
         try:
-            if file.name.lower().endswith(".csv"):
-                raw = file.getvalue()
-                df = None
-                for encoding in ("utf-8-sig", "latin-1"):
-                    try:
-                        df = pd.read_csv(io.BytesIO(raw), sep=None, engine="python", encoding=encoding)
-                        break
-                    except UnicodeDecodeError:
-                        continue
-                if df is None:
-                    st.error("Could not decode this CSV file. Save it as UTF-8 and upload again.")
-                    return
-            elif file.name.lower().endswith(".dta"):
-                df = pd.read_stata(file)
+            if uploaded.name.lower().endswith(".csv"):
+                df = pd.read_csv(uploaded, sep=None, engine="python", encoding="utf-8-sig")
+            elif uploaded.name.lower().endswith(".dta"):
+                df = pd.read_stata(uploaded)
             else:
-                book = pd.ExcelFile(file)
-                if not book.sheet_names:
-                    st.error("The Excel workbook has no readable sheets.")
-                    return
-                sheet = st.selectbox("Which sheet?", book.sheet_names) if len(book.sheet_names) > 1 else book.sheet_names[0]
+                book = pd.ExcelFile(uploaded)
+                sheet = st.selectbox("Excel worksheet", book.sheet_names)
                 df = book.parse(sheet)
-        except Exception as error:
-            st.error(f"Could not read this file: {error}")
-            return
+            df = clean.clean_ui(df)
+            source_name = f"Uploaded: {uploaded.name}"
+        except Exception as exc:
+            st.error(f"Could not read this file: {exc}"); return
     else:
-        st.info("This is made-up practice data, not real survey data.")
-        df = state.sample_df()
-
+        sample_kind = st.selectbox("Practice dataset", ["Student marks and attendance", "Monthly time series"])
+        df = state.sample_time_series() if sample_kind.startswith("Monthly") else state.sample_df()
+        source_name = f"Sample: {sample_kind} (simulated)"
     if df is None or df.empty:
-        st.info("No data yet.")
+        st.info("No dataset has been selected yet, or the selected dataset is empty."); return
+    st.markdown("#### Dataset preview")
+    st.caption(f"{len(df):,} rows · {df.shape[1]} columns")
+    st.dataframe(df.head(100), use_container_width=True, hide_index=True)
+    if st.button("Load dataset into analysis workspace", type="primary", use_container_width=True):
+        state.set_dataset(df, source_name)
+        st.session_state["dataset_loaded_notice"] = source_name
+        st.success("Dataset loaded. Open Data & Descriptive Statistics or another analysis module.")
+    active, active_name = state.get_dataset()
+    if active is not None:
+        st.divider(); st.markdown("**Current active dataset**")
+        st.write(f"{active_name} · {len(active)} rows · {active.shape[1]} columns")
+        if st.button("Clear active dataset"):
+            st.session_state.pop("dataset", None); st.session_state.pop("dataset_name", None); st.rerun()
+
+
+def data_page():
+    st.subheader("📊 Data & Descriptive Statistics")
+    df, name = state.get_dataset()
+    if df is None or df.empty:
+        st.info("No active dataset. Open **Data Management** first to type, paste, upload or select data.")
+        if st.button("Open Data Management", type="primary"):
+            st.switch_page(PAGES["manage_data"])
         return
-
-    if source == "Upload CSV / Excel":
-        df = clean.clean_ui(df)
-        if df is None or df.empty:
-            st.warning("No data left after cleaning.")
-            return
-
-    state.set_dataset(df, f"{source}" + (f": {choice}" if source == "PBS data" else ""))
-    st.success("This dataset is now active on every analysis page (menu on the left).")
-    with st.expander("View data"):
-        st.dataframe(df, use_container_width=True)
-
-    columns = [c for c in df.columns if not (source == "PBS data" and c in ("No", "Item", "Month"))]
-    if not columns:
-        st.warning("No analysis columns are available in this dataset.")
-        return
-    column = st.selectbox("Step 2: Which column do you want to study?", columns)
+    st.caption(f"Active dataset: **{name}** · {len(df):,} rows · {df.shape[1]} columns. Change it in Data Management.")
+    with st.expander("Preview active data"):
+        st.dataframe(df.head(200), use_container_width=True, hide_index=True)
+    columns = list(df.columns)
+    column = st.selectbox("Select a variable / column", columns)
     x = df[column].dropna()
     if x.empty:
-        st.warning("This column is empty.")
-        return
-    missing = len(df) - len(x)
-    if missing:
-        st.warning(f"{missing} missing value(s) left out.")
-
-    numeric = pd.api.types.is_numeric_dtype(x) and not pd.api.types.is_bool_dtype(x)
-
-    if not numeric:
+        st.warning("This column has no non-missing observations."); return
+    st.caption(f"Valid observations: {len(x)} · Missing values: {len(df)-len(x)}")
+    if not pd.api.types.is_numeric_dtype(x) or pd.api.types.is_bool_dtype(x):
         table = x.astype(str).value_counts().rename_axis(str(column)).reset_index(name="Frequency")
         table["Percent"] = (100 * table["Frequency"] / len(x)).round(2)
-        st.subheader("Frequency table")
+        st.markdown("#### Frequency distribution")
         st.dataframe(table, use_container_width=True, hide_index=True)
         st.plotly_chart(px.bar(table, x=str(column), y="Frequency"), use_container_width=True)
         return
-
-    if len(x) < 10:
-        st.warning("Very small sample: graphs and results may be unreliable.")
-
+    if len(x) < 10: st.warning("Small sample: interpret estimates and graphs cautiously.")
     stats = describe(x)
-    if not stats:
-        st.warning("No valid numeric observations are available.")
-        return
     left, right = st.columns([1, 2])
     with left:
-        st.subheader("Descriptive statistics")
-        st.table(pd.DataFrame({"Result": [fmt(v) for v in stats.values()]}, index=list(stats)))
+        st.markdown("#### Summary measures")
+        st.dataframe(pd.DataFrame({"Measure": list(stats), "Value": [fmt(v) for v in stats.values()]}), hide_index=True, use_container_width=True)
     with right:
-        histogram, boxplot = st.tabs(["Histogram", "Boxplot"])
-        with histogram:
-            bins = st.slider("Number of bins (maximum)", 3, 30, 8)
+        a, b = st.tabs(["Histogram", "Boxplot"])
+        with a:
+            bins = st.slider("Histogram bins", 3, 30, 8)
             st.plotly_chart(px.histogram(x=x, nbins=bins, labels={"x": str(column)}), use_container_width=True)
-        with boxplot:
-            st.plotly_chart(px.box(x=x, points="all", labels={"x": str(column)}), use_container_width=True)
-
-    st.subheader("What does it mean?")
-    st.write(f"The average is **{fmt(stats['Mean'])}** and the middle value is **{fmt(stats['Median'])}**.")
-    skew = stats["Skewness"]
+        with b: st.plotly_chart(px.box(x=x, points="all", labels={"x": str(column)}), use_container_width=True)
+    st.markdown("#### Interpretation")
+    st.write(f"Mean: **{fmt(stats['Mean'])}** · Median: **{fmt(stats['Median'])}**")
+    skew = stats.get("Skewness")
     if skew is not None:
-        if skew > 0.5:
-            st.write("Positive skew: the longer tail is on the right.")
-        elif skew < -0.5:
-            st.write("Negative skew: the longer tail is on the left.")
-        else:
-            st.write("Skewness is small (between -0.5 and 0.5, a common rule of thumb).")
-
+        st.write("Positive skew." if skew > .5 else "Negative skew." if skew < -.5 else "Skewness is relatively small (between -0.5 and 0.5).")
 
 def main():
     st.set_page_config(page_title="Student M Statistics", page_icon="📊", layout="wide")
     st.markdown(STYLE + HEADER, unsafe_allow_html=True)
     P = st.Page
     PAGES.update({
+        "account": P(account.account_page, title="Sign In / Create Account", icon="🔐", url_path="account"),
         "home": P(home_page, title="Dashboard", icon="🏠", url_path="dashboard", default=True),
-        "data": P(data_page, title="Descriptive statistics", icon="📊", url_path="descriptive-statistics"),
-        "visual": P(visual.page, title="Visualization studio", icon="🎨", url_path="visualization"),
-        "dist": P(distributions.page, title="Distributions", icon="🔔", url_path="distributions"),
+        "manage_data": P(data_management_page, title="Data Management", icon="📁", url_path="data-management"),
+        "data": P(data_page, title="Data & Descriptive Statistics", icon="📊", url_path="descriptive-statistics"),
+        "dist": P(distributions.page, title="Probability & Distributions", icon="🔔", url_path="distributions"),
         "prob": P(probability.page, title="Probability and Bayes", icon="🎯", url_path="probability"),
-        "normal": P(inference.normal_page, title="Normal curve (simple)", icon="📐", url_path="normal"),
-        "clt": P(sampling.clt_page, title="Central Limit Theorem", icon="🎲", url_path="clt"),
-        "ci": P(sampling.ci_page, title="Confidence intervals", icon="📏", url_path="confidence-intervals"),
-        "tests": P(inference.test_page, title="Z and t tests (from summary)", icon="🧪", url_path="tests"),
-        "anim": P(inference.t_animation_page, title="t curve animation", icon="🎬", url_path="t-animation"),
-        "htests": P(htests.page, title="Hypothesis tests on data", icon="🔬", url_path="data-tests"),
-        "regression": P(regression.page, title="Correlation and regression", icon="📉", url_path="regression"),
-        "ts": P(timeseries.page, title="Time series", icon="🕒", url_path="time-series"),
-        "guide": P(learn.guide_page, title="Which test should I use?", icon="🧭", url_path="which-test"),
-        "notes": P(learn.notes_page, title="Notes, formulas, quiz", icon="📝", url_path="notes"),
-        "hub": P(learn.sources_page, title="PBS Data Hub", icon="🇵🇰", url_path="sources"),
-        "student": P(school.student_page, title="My classes", icon="🎓", url_path="my-classes"),
-        "teacher": P(school.teacher_page, title="Teacher desk", icon="👩‍🏫", url_path="teacher-desk"),
+        "normal": P(inference.normal_page, title="Normal Distribution", icon="📐", url_path="normal"),
+        "clt": P(sampling.clt_page, title="Sampling & CLT", icon="🎲", url_path="clt"),
+        "ci": P(sampling.ci_page, title="Confidence Intervals", icon="📏", url_path="confidence-intervals"),
+        "tests": P(inference.test_page, title="Z and t Tests", icon="🧪", url_path="tests"),
+        "anim": P(inference.t_animation_page, title="t Curve Animation", icon="🎬", url_path="t-animation"),
+        "htests": P(htests.page, title="Statistical Inference", icon="🔬", url_path="statistical-inference"),
+        "regression": P(regression.page, title="Regression & Correlation", icon="📉", url_path="regression"),
+        "ts": P(timeseries.page, title="Time Series", icon="🕒", url_path="time-series"),
+        "visual": P(visual.page, title="Visualization Studio", icon="🎨", url_path="visualization"),
+        "guide": P(learn.guide_page, title="Which Test Should I Use?", icon="🧭", url_path="which-test"),
+        "notes": P(learn.notes_page, title="Notes, Formulas & Quiz", icon="📝", url_path="notes"),
+        "hub": P(learn.sources_page, title="PBS / SBP Data Hub", icon="🇵🇰", url_path="data-hub"),
+        "student": P(school.student_page, title="My Classes", icon="🎓", url_path="my-classes"),
+        "teacher": P(school.teacher_page, title="Teacher Desk", icon="👩‍🏫", url_path="teacher-desk"),
+        "admin": P(account.admin_page, title="Admin Approval Panel", icon="🛡️", url_path="admin"),
         "tutor": P(account.tutor_page, title="Statistics Help Desk", icon="🤖", url_path="ai-tutor"),
-        "account": P(account.account_page, title="My account", icon="👤", url_path="account"),
     })
     groups = {
-        "Start": ["home", "data", "visual"],
-        "Probability and Distributions": ["dist", "prob", "normal"],
-        "Sampling and Intervals": ["clt", "ci"],
-        "Hypothesis Testing": ["tests", "anim", "htests"],
-        "Relationships and Time": ["regression", "ts"],
-        "Learn": ["guide", "notes", "hub"],
+        "🔐 Account": ["account"],
+        "Start": ["home", "manage_data", "data", "visual"],
+        "Probability & Distributions": ["dist", "prob", "normal"],
+        "Sampling & Inference": ["clt", "ci", "tests", "anim", "htests"],
+        "Relationships & Time": ["regression", "ts"],
+        "Learning": ["guide", "notes", "hub", "tutor"],
         "Classes": ["student", "teacher"],
-        "Account and AI": ["tutor", "account"],
+        "Administration": ["admin"],
     }
     navigation = st.navigation({title: [PAGES[k] for k in keys] for title, keys in groups.items()})
     account.sidebar_status()
-    st.sidebar.caption("Created with ❤️ by Maryam Qadeer")
+    st.sidebar.caption("Student M Statistics · Created with ❤️ by Maryam Qadeer")
     navigation.run()
 
 

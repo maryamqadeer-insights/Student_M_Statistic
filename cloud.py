@@ -132,12 +132,8 @@ def load_profile():
     user = current_user()
     if not user:
         return None
-    try:   # roll_no exists only after supabase_school.sql has been run
-        rows = table_get("profiles", user["token"], f"id=eq.{user['user_id']}&select=full_name,role,requested_role,roll_no")
-    except CloudError:
-        if not current_user():
-            raise
-        rows = table_get("profiles", user["token"], f"id=eq.{user['user_id']}&select=full_name,role,requested_role")
+    rows = table_get("profiles", user["token"],
+        f"id=eq.{user['user_id']}&select=id,email,full_name,role,requested_role,approval_status,roll_no,created_at")
     return rows[0] if rows else None
 
 

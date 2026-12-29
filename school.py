@@ -82,6 +82,9 @@ def student_page():
     user, profile = _context()
     if not user:
         return
+    if profile.get("approval_status", "approved") != "approved":
+        st.warning("Your account must be approved by the Creator before you can join classes or view class records.")
+        return
 
     with st.expander("Join a class with a code from your teacher"):
         code = st.text_input("Class code", max_chars=20, key="join_code").strip()
@@ -167,9 +170,10 @@ def teacher_page():
     user, profile = _context()
     if not user:
         return
-    if profile.get("role") not in ("teacher", "admin"):
-        st.info("Teacher features need an approved teacher account. If you registered as a teacher, wait for approval from the app owner.")
+    if profile.get("approval_status", "approved") != "approved" or profile.get("role") not in ("teacher", "admin"):
+        st.info("Teacher Desk is available only after the Creator approves your teacher registration.")
         return
+    st.caption("Teacher workflow: create a class → share its join code → add timetable → mark and save attendance → enter assessments and marks. Students can view their own records after joining.")
     st.caption("Student records are personal. Use them only for teaching, and do not share them.")
 
     with st.expander("Create a new class"):
@@ -245,6 +249,7 @@ def teacher_page():
                 st.rerun()
 
     with tabs[2]:
+        st.caption("Choose the class date, mark each enrolled student, then select Save attendance. Saving records the teacher's submission; students can view the saved record in My Classes. The Creator approves teacher accounts, not each daily attendance sheet.")
         if roster.empty:
             st.info("No students have joined yet.")
         else:
