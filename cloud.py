@@ -43,7 +43,7 @@ def _headers(token=None):
 
 
 def _check(response, what):
-    if response.status_code == 401 and what not in ("Sign in", "Sign up"):
+    if response.status_code == 401 and what not in ("Sign in", "Sign up", "Password reset", "Code check"):
         st.session_state.pop("user", None)
         raise CloudError("Your login has expired. Please sign in again on the Account page.")
     if response.status_code >= 400:
@@ -91,9 +91,37 @@ def table_upsert(table, token, row, conflict):
     return _check(r, "Saving")
 
 
+def table_update(table, token, query, row):
+    r = requests.patch(f"{_base()}/rest/v1/{table}?{query}", headers=_headers(token), json=row, timeout=TIMEOUT)
+    return _check(r, "Saving")
+
+
 def table_delete(table, token, query):
     r = requests.delete(f"{_base()}/rest/v1/{table}?{query}", headers=_headers(token), timeout=TIMEOUT)
     _check(r, "Deleting")
+
+
+def rpc(name, token, params):
+    r = requests.post(f"{_base()}/rest/v1/rpc/{name}", headers=_headers(token), json=params, timeout=TIMEOUT)
+    return _check(r, "Request")
+
+
+def recover_password(email):
+    """Ask Supabase to email a reset code (the email template must contain {{ .Token }})."""
+    r = requests.post(f"{_base()}/auth/v1/recover", headers=_headers(), json={"email": email}, timeout=TIMEOUT)
+    return _check(r, "Password reset")
+
+
+def verify_recovery(email, code):
+    r = requests.post(f"{_base()}/auth/v1/verify", headers=_headers(), timeout=TIMEOUT,
+                      json={"type": "recovery", "email": email, "token": code})
+    data = _check(r, "Code check")
+    return data["access_token"]
+
+
+def update_password(token, new_password):
+    r = requests.put(f"{_base()}/auth/v1/user", headers=_headers(token), json={"password": new_password}, timeout=TIMEOUT)
+    return _check(r, "Password change")
 
 
 def current_user():
@@ -104,7 +132,12 @@ def load_profile():
     user = current_user()
     if not user:
         return None
-    rows = table_get("profiles", user["token"], f"id=eq.{user['user_id']}&select=full_name,role,requested_role")
+    try:   # roll_no exists only after supabase_school.sql has been run
+        rows = table_get("profiles", user["token"], f"id=eq.{user['user_id']}&select=full_name,role,requested_role,roll_no")
+    except CloudError:
+        if not current_user():
+            raise
+        rows = table_get("profiles", user["token"], f"id=eq.{user['user_id']}&select=full_name,role,requested_role")
     return rows[0] if rows else None
 
 

@@ -16,6 +16,7 @@ import learn
 import probability
 import regression
 import sampling
+import school
 import state
 import timeseries
 import visual
@@ -34,7 +35,8 @@ STYLE = """
 </style>
 """
 HEADER = """
-<div class="hero"><h1>📊 Student M Statistic</h1><p>Better, Data, In, Smart, Insights, out. &nbsp;·&nbsp; Created with ❤️ by Maryam Qadeer</p></div>
+<div class="hero"><h1>📊 Student M Statistic</h1><p>Better Data In Smart Insights out.
+ &nbsp;·&nbsp; Created with ❤️ by Maryam Qadeer</p></div>
 """
 
 
@@ -106,11 +108,16 @@ def fmt(value):
     return f"{value:,.4f}".rstrip("0").rstrip(".")
 
 
-def card(icon, title, text, status):
+PAGES = {}   # filled in main(); lets dashboard cards link to pages
+
+
+def card(icon, title, text, status, key=None):
     st.markdown(
         f'<div class="card"><div class="icon">{icon}</div><h4>{title}</h4><p>{text}</p>'
         f'<span class="tag {"live" if status == "Ready" else "soon"}">{status}</span></div>',
         unsafe_allow_html=True)
+    if key and key in PAGES:
+        st.page_link(PAGES[key], label="Open →", use_container_width=True)
 
 
 def home_page():
@@ -132,18 +139,20 @@ def home_page():
     st.markdown("### Catalogue of sections")
     st.caption("Use the menu on the left to open any section marked Ready.")
     rows = [
-        [("📊", "Data and Descriptive Statistics", "Type, paste, upload or choose PBS data. Automatic cleaning, mean, SD, graphs.", "Ready"),
-         ("🔔", "Probability and Distributions", "Normal, t, chi-square, F, binomial, Poisson. Bayes and counting.", "Ready"),
-         ("🧪", "Statistical Inference", "Z, t, two-sample, paired, ANOVA, chi-square, non-parametric tests.", "Ready")],
-        [("🎲", "Sampling and Confidence Intervals", "Animated CLT, confidence intervals and coverage simulation.", "Ready"),
-         ("📉", "Regression and Correlation", "Correlation, multiple regression, diagnostics.", "Ready"),
-         ("🕒", "Time Series", "Trend, moving average, forecasting, seasonality.", "Ready")],
-        [("🎨", "Visualization Studio", "13 chart types: histogram, box, violin, bar, pie, donut, scatter, bubble, line, area, heatmap, pair plot.", "Ready"),
-         ("📝", "Learning Space", "Which test to use, notes, formula sheet, quiz.", "Ready"),
-         ("🇵🇰", "PBS Data Hub", "PBS and SBP datasets and dashboards: how to import and analyse them.", "Ready")],
-        [("👩‍🎓", "Accounts (optional)", "Save notes and quiz scores. Needs Supabase keys.", "Ready"),
-         ("🤖", "Statistics Help Desk", "Ask questions in simple language. Needs a Groq key.", "Ready"),
+        [("📊", "Data and Descriptive Statistics", "Type, paste, upload or choose PBS data. Automatic cleaning, mean, SD, graphs.", "Ready", "data"),
+         ("🔔", "Probability and Distributions", "Normal, t, chi-square, F, binomial, Poisson. Bayes and counting.", "Ready", "dist"),
+         ("🧪", "Statistical Inference", "Z, t, two-sample, paired, ANOVA, chi-square, non-parametric tests.", "Ready", "htests")],
+        [("🎲", "Sampling and Confidence Intervals", "Animated CLT, confidence intervals and coverage simulation.", "Ready", "clt"),
+         ("📉", "Regression and Correlation", "Correlation, multiple regression, diagnostics.", "Ready", "regression"),
+         ("🕒", "Time Series", "Trend, moving average, forecasting, seasonality.", "Ready", "ts")],
+        [("🎨", "Visualization Studio", "13 chart types: histogram, box, violin, bar, pie, donut, scatter, bubble, line, area, heatmap, pair plot.", "Ready", "visual"),
+         ("📝", "Learning Space", "Which test to use, notes, formula sheet, quiz.", "Ready", "guide"),
+         ("🇵🇰", "PBS Data Hub", "PBS and SBP datasets and dashboards: how to import and analyse them.", "Ready", "hub")],
+        [("👩‍🎓", "Accounts (optional)", "Sign in, reset password, save notes and quiz scores. Needs Supabase keys.", "Ready", "account"),
+         ("🤖", "Statistics Help Desk", "Ask questions in simple language. Needs a Groq key.", "Ready", "tutor"),
          ("🔄", "PBS Auto-update", "Automatic monthly refresh of PBS tables.", "Coming soon")],
+        [("🎓", "My Classes (students)", "Join a class, see timetable, attendance and marks.", "Ready", "student"),
+         ("👩‍🏫", "Teacher Desk", "Classes, timetable, attendance, marks and class statistics.", "Ready", "teacher")],
     ]
     for row in rows:
         for col, item in zip(st.columns(3), row):
@@ -317,33 +326,40 @@ def main():
     st.set_page_config(page_title="Student M Statistics", page_icon="📊", layout="wide")
     st.markdown(STYLE + HEADER, unsafe_allow_html=True)
     P = st.Page
-    navigation = st.navigation({
-        "Start": [
-            P(home_page, title="Dashboard", icon="🏠", url_path="dashboard", default=True),
-            P(data_page, title="Descriptive statistics", icon="📊", url_path="descriptive-statistics"),
-            P(visual.page, title="Visualization studio", icon="🎨", url_path="visualization")],
-        "Probability and Distributions": [
-            P(distributions.page, title="Distributions", icon="🔔", url_path="distributions"),
-            P(probability.page, title="Probability and Bayes", icon="🎯", url_path="probability"),
-            P(inference.normal_page, title="Normal curve (simple)", icon="📐", url_path="normal")],
-        "Sampling and Intervals": [
-            P(sampling.clt_page, title="Central Limit Theorem", icon="🎲", url_path="clt"),
-            P(sampling.ci_page, title="Confidence intervals", icon="📏", url_path="confidence-intervals")],
-        "Hypothesis Testing": [
-            P(inference.test_page, title="Z and t tests (from summary)", icon="🧪", url_path="tests"),
-            P(inference.t_animation_page, title="t curve animation", icon="🎬", url_path="t-animation"),
-            P(htests.page, title="Hypothesis tests on data", icon="🔬", url_path="data-tests")],
-        "Relationships and Time": [
-            P(regression.page, title="Correlation and regression", icon="📉", url_path="regression"),
-            P(timeseries.page, title="Time series", icon="🕒", url_path="time-series")],
-        "Learn": [
-            P(learn.guide_page, title="Which test should I use?", icon="🧭", url_path="which-test"),
-            P(learn.notes_page, title="Notes, formulas, quiz", icon="📝", url_path="notes"),
-            P(learn.sources_page, title="PBS Data Hub", icon="🇵🇰", url_path="sources")],
-        "Account and AI": [
-            P(account.tutor_page, title="Statistics Help Desk", icon="🤖", url_path="ai-tutor"),
-            P(account.account_page, title="My account", icon="👤", url_path="account")],
+    PAGES.update({
+        "home": P(home_page, title="Dashboard", icon="🏠", url_path="dashboard", default=True),
+        "data": P(data_page, title="Descriptive statistics", icon="📊", url_path="descriptive-statistics"),
+        "visual": P(visual.page, title="Visualization studio", icon="🎨", url_path="visualization"),
+        "dist": P(distributions.page, title="Distributions", icon="🔔", url_path="distributions"),
+        "prob": P(probability.page, title="Probability and Bayes", icon="🎯", url_path="probability"),
+        "normal": P(inference.normal_page, title="Normal curve (simple)", icon="📐", url_path="normal"),
+        "clt": P(sampling.clt_page, title="Central Limit Theorem", icon="🎲", url_path="clt"),
+        "ci": P(sampling.ci_page, title="Confidence intervals", icon="📏", url_path="confidence-intervals"),
+        "tests": P(inference.test_page, title="Z and t tests (from summary)", icon="🧪", url_path="tests"),
+        "anim": P(inference.t_animation_page, title="t curve animation", icon="🎬", url_path="t-animation"),
+        "htests": P(htests.page, title="Hypothesis tests on data", icon="🔬", url_path="data-tests"),
+        "regression": P(regression.page, title="Correlation and regression", icon="📉", url_path="regression"),
+        "ts": P(timeseries.page, title="Time series", icon="🕒", url_path="time-series"),
+        "guide": P(learn.guide_page, title="Which test should I use?", icon="🧭", url_path="which-test"),
+        "notes": P(learn.notes_page, title="Notes, formulas, quiz", icon="📝", url_path="notes"),
+        "hub": P(learn.sources_page, title="PBS Data Hub", icon="🇵🇰", url_path="sources"),
+        "student": P(school.student_page, title="My classes", icon="🎓", url_path="my-classes"),
+        "teacher": P(school.teacher_page, title="Teacher desk", icon="👩‍🏫", url_path="teacher-desk"),
+        "tutor": P(account.tutor_page, title="Statistics Help Desk", icon="🤖", url_path="ai-tutor"),
+        "account": P(account.account_page, title="My account", icon="👤", url_path="account"),
     })
+    groups = {
+        "Start": ["home", "data", "visual"],
+        "Probability and Distributions": ["dist", "prob", "normal"],
+        "Sampling and Intervals": ["clt", "ci"],
+        "Hypothesis Testing": ["tests", "anim", "htests"],
+        "Relationships and Time": ["regression", "ts"],
+        "Learn": ["guide", "notes", "hub"],
+        "Classes": ["student", "teacher"],
+        "Account and AI": ["tutor", "account"],
+    }
+    navigation = st.navigation({title: [PAGES[k] for k in keys] for title, keys in groups.items()})
+    account.sidebar_status()
     st.sidebar.caption("Created with ❤️ by Maryam Qadeer")
     navigation.run()
 

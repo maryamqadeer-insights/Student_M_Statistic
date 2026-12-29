@@ -32,9 +32,13 @@ def account_page():
         st.success(f"Signed in as **{user['email']}**")
         role = profile.get("role", "student")
         st.write(f"Name: **{profile.get('full_name') or '(not set)'}**   ·   Role: **{role}**")
+        roll = st.text_input("Roll number (optional, helps your teacher find you)", value=profile.get("roll_no") or "", max_chars=30)
+        if st.button("Save roll number") and _safe(cloud.table_update, "profiles", user["token"], f"id=eq.{user['user_id']}",
+                                                     {"roll_no": roll.strip() or None}) is not None:
+            st.success("Saved.")
         if profile.get("requested_role") == "teacher" and role != "teacher":
             st.info("Your teacher request is waiting for approval. You can use the student features meanwhile.")
-        st.write("While you are signed in, you can save notes and quiz scores (Learn → Notes, formulas, quiz).")
+        st.write("While you are signed in you can save notes and quiz scores, join classes (Classes → My classes) and, for approved teachers, manage attendance and marks (Classes → Teacher desk).")
         if st.button("Sign out"):
             st.session_state.pop("user", None)
             st.rerun()
@@ -54,6 +58,23 @@ def account_page():
                 if result:
                     st.session_state["user"] = result
                     st.rerun()
+        with st.expander("Forgot your password?"):
+            st.caption("We email you a 6-digit code. Type it here with a new password.")
+            fp_email = st.text_input("Your account email", key="fp_email")
+            if st.button("Send code"):
+                if not EMAIL.match(fp_email.strip()):
+                    st.warning("Enter a valid email.")
+                elif _safe(cloud.recover_password, fp_email.strip()) is not None:
+                    st.success("If this email has an account, a code was sent. Check your inbox and spam folder.")
+            code = st.text_input("Code from the email", key="fp_code", max_chars=12)
+            new_pw = st.text_input("New password (at least 8 characters)", type="password", key="fp_pw")
+            if st.button("Change password"):
+                if not code.strip() or len(new_pw) < 8:
+                    st.warning("Enter the code and a new password of at least 8 characters.")
+                else:
+                    token = _safe(cloud.verify_recovery, fp_email.strip(), code.strip())
+                    if token and _safe(cloud.update_password, token, new_pw) is not None:
+                        st.success("Password changed. Now sign in with the new password.")
     with sign_up_tab:
         name = st.text_input("Full name", key="su_name", max_chars=100)
         email = st.text_input("Email", key="su_email")
@@ -66,6 +87,17 @@ def account_page():
                 st.warning("The password needs at least 8 characters.")
             elif _safe(cloud.sign_up, email.strip(), password, name.strip(), teacher) is not None:
                 st.success("Account created. If the app asks you to confirm your email, open the email we sent and click the link, then sign in.")
+
+
+def sidebar_status():
+    """Small sign-in status shown in the sidebar."""
+    if not cloud.supabase_ready():
+        return
+    user = cloud.current_user()
+    if user:
+        st.sidebar.caption(f"👤 Signed in: {user['email']}")
+    else:
+        st.sidebar.caption("👤 Not signed in. Open Account and AI → My account.")
 
 
 # ---------- Notes and scores inside the Learn page ----------
