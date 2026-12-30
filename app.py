@@ -1,4 +1,4 @@
-"""Student M Statistics - Step 1: data entry, upload, descriptive statistics, graphs."""
+"""Student M Statistic - Step 1: data entry, upload, descriptive statistics, graphs."""
 import io
 import re
 from pathlib import Path
@@ -23,23 +23,125 @@ import visual
 
 STYLE = """
 <style>
-.hero {background: linear-gradient(120deg, #4f46e5, #7c3aed, #db2777); color: white;
-       padding: 1.4rem 1.6rem; border-radius: 18px; margin-bottom: 1rem;}
-.hero h1 {color: white; margin: 0; padding: 0; font-size: 2rem;}
-.hero p {margin: .3rem 0 0 0;}
-[data-testid="stMetric"] {border: 1px solid #c7d2fe; border-radius: 14px; padding: .8rem;}
-.card {border: 1px solid #c7d2fe; border-radius: 16px; padding: 1rem; margin-bottom: 1rem; min-height: 175px;}
-.card .icon {font-size: 1.8rem;} .card h4 {margin: .3rem 0;} .card p {font-size: .9rem; margin: 0 0 .6rem 0;}
-[data-testid="stPageLink"] p {font-size: 1.05rem; font-weight: 700;}
-.tag {border-radius: 12px; padding: 2px 10px; font-size: .75rem; font-weight: 600;}
-.tag.live {background: #dcfce7; color: #166534;} .tag.soon {background: #fef3c7; color: #92400e;}
+:root {
+  --sms-teal: #0f766e;
+  --sms-teal-dark: #115e59;
+  --sms-teal-soft: #ccfbf1;
+  --sms-maroon: #7f1d3f;
+  --sms-ink: #172b3a;
+  --sms-muted: #64748b;
+  --sms-border: rgba(100, 116, 139, .22);
+  --sms-surface: rgba(255,255,255,.82);
+}
+
+/* App canvas and readable typography */
+.stApp {
+  background:
+    radial-gradient(ellipse at 5% 0%, rgba(13,148,136,.075), transparent 34%),
+    radial-gradient(ellipse at 95% 8%, rgba(127,29,63,.055), transparent 30%);
+}
+html, body { font-family: Inter, "Segoe UI", sans-serif; }
+.block-container { max-width: 1440px; padding-top: 1.35rem; padding-bottom: 3rem; }
+h1, h2, h3 { letter-spacing: -.025em; }
+h2, h3 { color: var(--sms-ink); }
+p, li { line-height: 1.58; }
+
+/* Brand header */
+.sms-hero {
+  position: relative; overflow: hidden;
+  background: linear-gradient(118deg, #0f766e 0%, #115e59 58%, #7f1d3f 125%);
+  color: #fff; padding: 1.55rem 1.8rem; border-radius: 22px;
+  margin: 0 0 1.55rem 0; box-shadow: 0 12px 30px rgba(15, 118, 110, .16);
+}
+.sms-hero:after {
+  content: ""; position: absolute; width: 190px; height: 190px; right: -48px; top: -85px;
+  border: 1px solid rgba(255,255,255,.20); border-radius: 50%;
+  box-shadow: 0 0 0 22px rgba(255,255,255,.045), 0 0 0 48px rgba(255,255,255,.035);
+}
+.sms-hero h1 { color: #fff !important; margin: 0; padding: 0; font-size: clamp(1.55rem, 3vw, 2.15rem); font-weight: 750; }
+.sms-hero p { color: rgba(255,255,255,.88); margin: .35rem 0 0; font-size: .96rem; }
+.sms-kicker { color: #ccfbf1; font-size: .72rem; font-weight: 750; letter-spacing: .14em; text-transform: uppercase; margin-bottom: .35rem; }
+
+/* Sidebar navigation */
+section[data-testid="stSidebar"] { border-right: 1px solid var(--sms-border); }
+section[data-testid="stSidebar"] > div { padding-top: 1.25rem; }
+section[data-testid="stSidebar"] [data-testid="stSidebarNav"] { padding-top: .4rem; }
+section[data-testid="stSidebar"] [data-testid="stSidebarNav"] li a {
+  border-radius: 10px; margin: 2px 0; padding: .48rem .62rem;
+}
+section[data-testid="stSidebar"] [data-testid="stSidebarNav"] li a:hover {
+  background: rgba(13,148,136,.10); color: var(--sms-teal-dark);
+}
+section[data-testid="stSidebar"] [data-testid="stSidebarNav"] li a[aria-current="page"] {
+  background: rgba(13,148,136,.13); color: var(--sms-teal-dark); font-weight: 700;
+}
+
+/* Content surfaces */
+div[data-testid="stVerticalBlockBorderWrapper"] {
+  border-color: var(--sms-border); border-radius: 16px;
+  background: var(--sms-surface); box-shadow: 0 3px 12px rgba(15,23,42,.025);
+}
+div[data-testid="stMetric"] {
+  background: var(--sms-surface); border: 1px solid var(--sms-border);
+  border-radius: 15px; padding: .9rem 1rem;
+}
+div[data-testid="stMetricLabel"] { color: var(--sms-muted); font-weight: 600; }
+div[data-testid="stMetricValue"] { color: var(--sms-teal-dark); font-weight: 750; }
+
+/* Buttons and controls */
+.stButton > button, .stDownloadButton > button {
+  border-radius: 11px; min-height: 2.55rem; font-weight: 650;
+  border: 1px solid rgba(15,118,110,.30); transition: all .18s ease;
+}
+.stButton > button[kind="primary"] {
+  background: linear-gradient(105deg, #0f766e, #115e59); color: white; border: 0;
+}
+.stButton > button:hover, .stDownloadButton > button:hover {
+  border-color: var(--sms-teal); transform: translateY(-1px);
+}
+div[data-baseweb="select"] > div, div[data-baseweb="input"] > div,
+div[data-baseweb="textarea"] > div {
+  border-radius: 10px;
+}
+[data-testid="stFileUploader"] section {
+  border: 1.5px dashed rgba(15,118,110,.38); border-radius: 14px;
+  background: rgba(13,148,136,.035);
+}
+
+/* Tabs, expanders and data tables */
+.stTabs [data-baseweb="tab-list"] { gap: .35rem; border-bottom: 1px solid var(--sms-border); }
+.stTabs [data-baseweb="tab"] { border-radius: 9px 9px 0 0; padding: .55rem .9rem; font-weight: 600; }
+.stTabs [aria-selected="true"] { color: var(--sms-teal-dark) !important; }
+details[data-testid="stExpander"] { border: 1px solid var(--sms-border); border-radius: 13px; }
+[data-testid="stDataFrame"], [data-testid="stTable"] { border: 1px solid var(--sms-border); border-radius: 12px; overflow: hidden; }
+[data-testid="stAlert"] { border-radius: 12px; }
+
+/* Page rhythm and dashboard cards */
+.sms-page-intro { color: var(--sms-muted); margin-top: -.45rem; margin-bottom: 1.1rem; }
+.sms-section-label { color: var(--sms-maroon); font-size: .72rem; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; }
+.sms-card-title { font-size: 1.02rem; font-weight: 750; margin: .25rem 0 .35rem; color: var(--sms-ink); }
+.sms-card-desc { color: var(--sms-muted); font-size: .88rem; min-height: 3.1rem; }
+.sms-tag { display: inline-block; border-radius: 20px; padding: 3px 10px; font-size: .72rem; font-weight: 700; }
+.sms-tag.ready { background: #ccfbf1; color: #115e59; }
+.sms-tag.soon { background: #fef3c7; color: #92400e; }
+[data-testid="stPageLink"] p { font-size: 1rem; font-weight: 700; }
+
+@media (max-width: 768px) {
+  .block-container { padding: .8rem .85rem 2rem; }
+  .sms-hero { padding: 1.2rem 1.15rem; border-radius: 16px; }
+  .sms-hero:after { opacity: .45; }
+  .stTabs [data-baseweb="tab"] { padding: .45rem .55rem; font-size: .84rem; }
+}
 </style>
 """
 HEADER = """
-<div class="hero"><h1>📊 Student M Statistics</h1><p>Better Data In · Smart Insights Out.
- &nbsp;·&nbsp; Created with ❤️ by Maryam Qadeer</p></div>
+<div class="sms-hero">
+  <div class="sms-kicker">Collect · Analyze · Interpret · Result</div>
+  <h1>📊 Student M Statistic</h1>
+  <p>Better Data In Smart Insights out.
+  &nbsp;·&nbsp; Created with ❤️ by Maryam Qadeer</p>
+</div>
 """
-
 
 PBS_FILES = {
     "Monthly inflation (Feb 2025 - Nov 2026)": "inflation_monthly.csv",
@@ -113,19 +215,29 @@ PAGES = {}   # filled in main(); lets dashboard cards link to pages
 
 
 def card(icon, title, text, status, key=None):
-    """Dashboard card: the title itself is the link that opens the page."""
+    """Consistent dashboard tile; the title opens the relevant workspace."""
     with st.container(border=True):
+        st.markdown(f'<div style="font-size:1.65rem;margin-bottom:.25rem">{icon}</div>', unsafe_allow_html=True)
         if key and key in PAGES:
-            st.page_link(PAGES[key], label=f"{icon} {title}", use_container_width=True)
+            st.page_link(PAGES[key], label=title, use_container_width=True)
         else:
-            st.markdown(f"**{icon} {title}**")
-        st.caption(text)
-        st.markdown(f'<span class="tag {"live" if status == "Ready" else "soon"}">{status}</span>', unsafe_allow_html=True)
+            st.markdown(f"**{title}**")
+        st.markdown(f'<div class="sms-card-desc">{text}</div>', unsafe_allow_html=True)
+        tag = "ready" if status == "Ready" else "soon"
+        st.markdown(f'<span class="sms-tag {tag}">{status}</span>', unsafe_allow_html=True)
 
 
 def home_page():
-    st.subheader("Dashboard")
-    st.caption("Choose a workspace. Select a section title to open it directly.")
+    st.subheader("Your learning and analysis workspace")
+    st.markdown('<div class="sms-page-intro">Choose a workspace below to start working with data, learn a statistical method or review your class activity.</div>', unsafe_allow_html=True)
+    active_df, active_name = state.get_dataset()
+    a, b, c = st.columns(3)
+    a.metric("Workspace data", "Loaded" if active_df is not None and not active_df.empty else "Not loaded")
+    b.metric("Observations", f"{len(active_df):,}" if active_df is not None and not active_df.empty else "—")
+    c.metric("Variables", f"{active_df.shape[1]}" if active_df is not None and not active_df.empty else "—")
+    if active_df is not None and not active_df.empty:
+        st.caption(f"Current dataset: **{active_name}**")
+    st.markdown('<div class="sms-section-label">Explore the platform</div>', unsafe_allow_html=True)
     latest = load_pbs("inflation_monthly.csv")
     if latest is not None and not latest.empty and st.toggle("Show latest PBS inflation figures"):
         last = latest.iloc[-1]
@@ -265,7 +377,7 @@ def data_page():
         st.write("Positive skew." if skew > .5 else "Negative skew." if skew < -.5 else "Skewness is relatively small (between -0.5 and 0.5).")
 
 def main():
-    st.set_page_config(page_title="Student M Statistics", page_icon="📊", layout="wide")
+    st.set_page_config(page_title="Student M Statistic", page_icon="📊", layout="wide")
     st.markdown(STYLE + HEADER, unsafe_allow_html=True)
     P = st.Page
     PAGES.update({
@@ -304,7 +416,7 @@ def main():
     }
     navigation = st.navigation({title: [PAGES[k] for k in keys] for title, keys in groups.items()})
     account.sidebar_status()
-    st.sidebar.caption("Student M Statistics · Created with ❤️ by Maryam Qadeer")
+    st.sidebar.caption("Student M Statistic · Created with ❤️ by Maryam Qadeer")
     navigation.run()
 
 
