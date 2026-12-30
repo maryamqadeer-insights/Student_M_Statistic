@@ -32,28 +32,37 @@ def account_page():
         profile = _safe(cloud.load_profile) or {}
         st.success(f"Signed in as **{user['email']}**")
         role = profile.get("role", "student")
-        status = profile.get("approval_status", "approved" if role == "admin" else "pending")
-        st.write(f"Name: **{profile.get('full_name') or '(not set)'}** · Role: **{role.title()}**")
-        st.write(f"Account approval: **{status.title()}**")
-        if role == "student":
-            roll = st.text_input("Student roll number (optional)", value=profile.get("roll_no") or "", max_chars=30)
-            if st.button("Save student profile"):
+        status = profile.get("approval_status", "approved")
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Name", profile.get("full_name") or "(not set)")
+        c2.metric("Role", role.title())
+        c3.metric("Status", status.title())
+        if status == "pending":
+            st.warning("You asked to be a teacher. The Creator (admin) of this app must approve you first. "
+                       "Until then you can use the app as a student. Sign out and in again after approval.")
+        elif status == "rejected":
+            st.error("Your teacher request was not approved. Contact the app owner.")
+        with st.form("profile_form"):
+            st.markdown("**Your details**")
+            roll = st.text_input("Roll number (students only, optional)", value=profile.get("roll_no") or "", max_chars=30,
+                                 help="Your teacher sees this next to your name in the attendance list.")
+            if st.form_submit_button("Save my details", type="primary"):
                 result = _safe(cloud.table_update, "profiles", user["token"], f"id=eq.{user['user_id']}",
                                {"roll_no": roll.strip() or None})
-                if result is not None: st.success("Student profile saved.")
-        if status == "pending":
-            st.info("Your account is registered and waiting for Creator approval. Teacher tools remain locked until approval.")
-        elif status == "rejected":
-            st.error("Your account request was not approved. Contact the platform support email.")
-        elif role == "admin":
-            st.success("You have Creator / Admin access.")
-        st.write("Your account lets you save notes and quiz scores. Approved students can join classes; approved teachers can manage their own classes.")
+                if result is not None: st.success("Saved.")
+        st.markdown("**Where to go next**")
+        if role == "admin":
+            st.success("You are the Creator/Admin. Open **Admin Approval Panel** in the menu to approve teachers and see every account.")
+        elif role == "teacher":
+            st.info("Open **Teacher Desk** to create a class, add timetable, mark attendance and enter marks.")
+        else:
+            st.info("Open **My Classes** and type the class code your teacher gave you.")
         if st.button("Sign out"):
             st.session_state.pop("user", None)
             st.rerun()
         return
 
-    st.caption("Create an account with your own email. New registrations require Creator approval before class features are enabled. Never share your password or verification code.")
+    st.caption("Create an account with your own email. Students can start at once. Teacher accounts are approved by the Creator. Never share your password or verification code.")
     sign_in_tab, sign_up_tab = st.tabs(["Sign in", "Create account"])
     with sign_in_tab:
         email = st.text_input("Email", key="si_email")
@@ -94,7 +103,7 @@ def account_page():
             elif len(password) < 8:
                 st.warning("The password needs at least 8 characters.")
             elif _safe(cloud.sign_up, email.strip(), password, name.strip(), teacher) is not None:
-                st.success("Registration submitted. Verify your email if prompted, then wait for Creator approval.")
+                st.success("Account created. Verify your email if asked, then sign in. Teacher accounts also need Creator approval.")
 
 
 def sidebar_status():
@@ -211,6 +220,9 @@ def admin_page():
         st.info("No registered accounts were returned. Check that the admin SQL migration has been applied.")
         return
     frame = pd.DataFrame(rows)
+    if "approval_status" not in frame.columns:
+        st.error("Run supabase_admin_migration.sql in Supabase first.")
+        return
     pending = frame[frame["approval_status"].fillna("pending") == "pending"]
     c1, c2, c3 = st.columns(3)
     c1.metric("Registered accounts", len(frame))

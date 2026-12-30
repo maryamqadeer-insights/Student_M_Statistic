@@ -82,9 +82,6 @@ def student_page():
     user, profile = _context()
     if not user:
         return
-    if profile.get("approval_status", "approved") != "approved":
-        st.warning("Your account must be approved by the Creator before you can join classes or view class records.")
-        return
 
     with st.expander("Join a class with a code from your teacher"):
         code = st.text_input("Class code", max_chars=20, key="join_code").strip()
@@ -173,7 +170,14 @@ def teacher_page():
     if profile.get("approval_status", "approved") != "approved" or profile.get("role") not in ("teacher", "admin"):
         st.info("Teacher Desk is available only after the Creator approves your teacher registration.")
         return
-    st.caption("Teacher workflow: create a class → share its join code → add timetable → mark and save attendance → enter assessments and marks. Students can view their own records after joining.")
+    with st.expander("How this works (read once)", expanded=False):
+        st.markdown(
+            "1. **Create a class** below. You get a **class code**.\n"
+            "2. **Students** sign in, open *My Classes* and type that code to join.\n"
+            "3. **Only you (the teacher) mark attendance**: open the *Attendance* tab, pick the date, "
+            "set Present / Absent / Late / Leave for each student, press **Save attendance**.\n"
+            "4. Add the **timetable**, then **assessments and marks**. Students see only their own records.\n\n"
+            "The Creator/admin approves *teacher accounts* once. Daily attendance needs no approval.")
     st.caption("Student records are personal. Use them only for teaching, and do not share them.")
 
     with st.expander("Create a new class"):
@@ -197,7 +201,6 @@ def teacher_page():
     labels = {f"{c['code']} - {c['name']}": c for c in courses}
     course = labels[st.selectbox("Class", list(labels))]
     cid = course["id"]
-    st.info(f"Class code for students to join: **{course['join_code']}**")
 
     enr = _get("enrollments", user, f"select=student_id&course_id=eq.{cid}")
     ids = [e["student_id"] for e in enr]
@@ -209,7 +212,11 @@ def teacher_page():
     roster = roster.sort_values(["roll_no", "full_name"], na_position="last").reset_index(drop=True)
     name_of = {r.id: (f"{r.roll_no} - " if (pd.notna(r.roll_no) and r.roll_no) else "") + r.full_name for r in roster.itertuples()}
 
-    tabs = st.tabs(["Students", "Timetable", "Attendance", "Marks", "Reports"])
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Class", course["code"])
+    m2.metric("Students joined", len(roster))
+    m3.metric("Join code (share with students)", course["join_code"])
+    tabs = st.tabs(["👥 Students", "🗓️ Timetable", "✅ Attendance", "📝 Marks", "📊 Reports"])
 
     with tabs[0]:
         st.write(f"**{len(roster)}** student(s) in this class.")
@@ -225,8 +232,18 @@ def teacher_page():
     with tabs[1]:
         rows = _get("schedule", user, f"select=id,weekday,start_time,end_time,room&course_id=eq.{cid}&order=weekday,start_time")
         if rows:
-            st.dataframe(pd.DataFrame([{"Day": WEEKDAYS[r["weekday"]], "From": _time(r["start_time"]), "To": _time(r["end_time"]),
-                                        "Room": r["room"] or ""} for r in rows]), use_container_width=True, hide_index=True)
+            st.markdown("**Weekly timetable**")
+            cols = st.columns(len(WEEKDAYS))
+            for col, (num, dname) in zip(cols, WEEKDAYS.items()):
+                with col:
+                    st.markdown(f"**{dname}**")
+                    day_rows = [r for r in rows if r["weekday"] == num]
+                    if not day_rows:
+                        st.caption("-")
+                    for r in day_rows:
+                        st.info(f"{_time(r['start_time'])}-{_time(r['end_time'])}" + (f"\n\n{r['room']}" if r["room"] else ""))
+        else:
+            st.info("No lecture times yet. Add the first one below.")
         c1, c2, c3, c4 = st.columns(4)
         day = c1.selectbox("Day", list(WEEKDAYS.values()))
         start = c2.time_input("From", dt.time(9, 0))
@@ -254,14 +271,22 @@ def teacher_page():
             st.info("No students have joined yet.")
         else:
             day = st.date_input("Date", dt.date.today())
+            b1, b2, _ = st.columns([1, 1, 3])
+            if b1.button("Mark all present"):
+                st.session_state[f"bulk{cid}{day}"] = "present"
+            if b2.button("Mark all absent"):
+                st.session_state[f"bulk{cid}{day}"] = "absent"
+            bulk = st.session_state.get(f"bulk{cid}{day}")
             old = _get("attendance", user, f"select=student_id,status&course_id=eq.{cid}&on_date=eq.{day.isoformat()}")
             have = {r["student_id"]: r["status"] for r in old}
             table = pd.DataFrame({"Student": [name_of[i] for i in roster["id"]],
-                                  "Status": [have.get(i, "present") for i in roster["id"]]})
+                                  "Status": [bulk or have.get(i, "present") for i in roster["id"]]})
             if have:
                 st.caption("Attendance for this date was already saved. Saving again will update it.")
-            edited = st.data_editor(table, hide_index=True, use_container_width=True, disabled=["Student"], key=f"att{cid}{day}",
+            edited = st.data_editor(table, hide_index=True, use_container_width=True, disabled=["Student"], key=f"att{cid}{day}{bulk}",
                                     column_config={"Status": st.column_config.SelectboxColumn("Status", options=STATUSES, required=True)})
+            counts = edited["Status"].value_counts()
+            st.caption("Now: " + " · ".join(f"{k} {int(v)}" for k, v in counts.items()))
             if st.button("Save attendance", type="primary"):
                 payload = [{"course_id": cid, "student_id": sid, "on_date": day.isoformat(), "status": status}
                            for sid, status in zip(roster["id"], edited["Status"]) if status in STATUSES]

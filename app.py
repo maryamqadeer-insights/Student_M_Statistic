@@ -30,6 +30,7 @@ STYLE = """
 [data-testid="stMetric"] {border: 1px solid #c7d2fe; border-radius: 14px; padding: .8rem;}
 .card {border: 1px solid #c7d2fe; border-radius: 16px; padding: 1rem; margin-bottom: 1rem; min-height: 175px;}
 .card .icon {font-size: 1.8rem;} .card h4 {margin: .3rem 0;} .card p {font-size: .9rem; margin: 0 0 .6rem 0;}
+[data-testid="stPageLink"] p {font-size: 1.05rem; font-weight: 700;}
 .tag {border-radius: 12px; padding: 2px 10px; font-size: .75rem; font-weight: 600;}
 .tag.live {background: #dcfce7; color: #166534;} .tag.soon {background: #fef3c7; color: #92400e;}
 </style>
@@ -112,9 +113,14 @@ PAGES = {}   # filled in main(); lets dashboard cards link to pages
 
 
 def card(icon, title, text, status, key=None):
-    st.markdown(f'<div class="card"><div class="icon">{icon}</div><h4>{title}</h4><p>{text}</p><span class="tag {"live" if status == "Ready" else "soon"}">{status}</span></div>', unsafe_allow_html=True)
-    if key and key in PAGES:
-        st.page_link(PAGES[key], label=f"Go to {title} →", use_container_width=True)
+    """Dashboard card: the title itself is the link that opens the page."""
+    with st.container(border=True):
+        if key and key in PAGES:
+            st.page_link(PAGES[key], label=f"{icon} {title}", use_container_width=True)
+        else:
+            st.markdown(f"**{icon} {title}**")
+        st.caption(text)
+        st.markdown(f'<span class="tag {"live" if status == "Ready" else "soon"}">{status}</span>', unsafe_allow_html=True)
 
 
 def home_page():
