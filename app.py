@@ -28,7 +28,7 @@ STYLE = """
   --sms-teal: #0f766e;
   --sms-teal-dark: #115e59;
   --sms-teal-soft: #ccfbf1;
-  --sms-maroon: #7f1d3f;
+  --sms-teal-accent: #0d9488;
   --sms-ink: #172b3a;
   --sms-muted: #64748b;
   --sms-border: rgba(100, 116, 139, .22);
@@ -39,7 +39,7 @@ STYLE = """
 .stApp {
   background:
     radial-gradient(ellipse at 5% 0%, rgba(13,148,136,.075), transparent 34%),
-    radial-gradient(ellipse at 95% 8%, rgba(127,29,63,.055), transparent 30%);
+    radial-gradient(ellipse at 95% 8%, rgba(20,184,166,.06), transparent 30%);
 }
 html, body { font-family: Inter, "Segoe UI", sans-serif; }
 .block-container { max-width: 1440px; padding-top: 1.35rem; padding-bottom: 3rem; }
@@ -50,7 +50,7 @@ p, li { line-height: 1.58; }
 /* Brand header */
 .sms-hero {
   position: relative; overflow: hidden;
-  background: linear-gradient(118deg, #0f766e 0%, #115e59 58%, #7f1d3f 125%);
+  background: linear-gradient(118deg, #0f766e 0%, #115e59 62%, #0d9488 125%);
   color: #fff; padding: 1.55rem 1.8rem; border-radius: 22px;
   margin: 0 0 1.55rem 0; box-shadow: 0 12px 30px rgba(15, 118, 110, .16);
 }
@@ -119,7 +119,7 @@ details[data-testid="stExpander"] { border: 1px solid var(--sms-border); border-
 
 /* Page rhythm and dashboard cards */
 .sms-page-intro { color: var(--sms-muted); margin-top: -.45rem; margin-bottom: 1.1rem; }
-.sms-section-label { color: var(--sms-maroon); font-size: .72rem; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; }
+.sms-section-label { color: var(--sms-teal-dark); font-size: .72rem; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; }
 .sms-card-title { font-size: 1.02rem; font-weight: 750; margin: .25rem 0 .35rem; color: var(--sms-ink); }
 .sms-card-desc { color: var(--sms-muted); font-size: .88rem; min-height: 3.1rem; }
 .sms-tag { display: inline-block; border-radius: 20px; padding: 3px 10px; font-size: .72rem; font-weight: 700; }
@@ -419,6 +419,7 @@ def main():
         "Classes": ["student", "teacher"],
         "Administration": ["admin"],
     }
+    analysis_lab.PAGES.update(PAGES)
     navigation = st.navigation({title: [PAGES[k] for k in keys] for title, keys in groups.items()})
     account.sidebar_status()
     st.sidebar.caption("Student M Statistic · Created with ❤️ by Maryam Qadeer")

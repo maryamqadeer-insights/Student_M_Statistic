@@ -13,6 +13,9 @@ TESTS = [
     "F-test for two variances", "Normality check (Shapiro-Wilk)",
     "Mann-Whitney U (non-parametric, 2 groups)", "Wilcoxon signed-rank (non-parametric, paired)",
     "Kruskal-Wallis (non-parametric, 3+ groups)",
+    "Welch ANOVA (unequal variances, 3+ groups)",
+    "Fisher's exact test (2x2 table)",
+    "One-sample test (t-test and Wilcoxon)",
 ]
 
 
@@ -71,6 +74,91 @@ def anova(groups):
                           "SS": [ssb, ssw, ssb + ssw], "df": [dfb, dfw, n - 1],
                           "MS": [msb, msw, np.nan], "F": [f, np.nan, np.nan], "p-value": [p, np.nan, np.nan]})
     return {"F": float(f), "p": p, "table": table, "eta2": float(ssb / (ssb + ssw)) if ssb + ssw > 0 else 0.0, "dfb": dfb, "dfw": dfw}
+
+
+def welch_anova(groups):
+    """Welch's one-way ANOVA (does not assume equal variances). Returns F, df1, df2, p and group summaries."""
+    groups = [np.asarray(g, float) for g in groups]
+    k = len(groups)
+    if k < 2:
+        raise ValueError("Welch ANOVA needs at least 2 groups.")
+    n = np.array([len(g) for g in groups], float)
+    if (n < 2).any():
+        raise ValueError("Every group needs at least 2 observations.")
+    m = np.array([g.mean() for g in groups])
+    v = np.array([g.var(ddof=1) for g in groups])
+    if (v == 0).any():
+        raise ValueError("At least one group has no variation (all values identical), so Welch ANOVA cannot be calculated.")
+    w = n / v
+    W = w.sum()
+    mw = (w * m).sum() / W
+    a = (w * (m - mw) ** 2).sum() / (k - 1)
+    lam = (((1 - w / W) ** 2) / (n - 1)).sum()
+    b = 1 + 2 * (k - 2) / (k ** 2 - 1) * lam
+    f = a / b
+    df2 = (k ** 2 - 1) / (3 * lam)
+    p = float(stats.f.sf(f, k - 1, df2))
+    return {"F": float(f), "df1": k - 1, "df2": float(df2), "p": p, "means": m, "sds": np.sqrt(v), "n": n}
+
+
+def games_howell(groups, names=None):
+    """Games-Howell post-hoc comparisons (unequal variances and sizes). Returns a DataFrame."""
+    groups = [np.asarray(g, float) for g in groups]
+    k = len(groups)
+    names = names or [str(i + 1) for i in range(k)]
+    n = [len(g) for g in groups]
+    m = [g.mean() for g in groups]
+    v = [g.var(ddof=1) for g in groups]
+    rows = []
+    for i in range(k):
+        for j in range(i + 1, k):
+            se2 = v[i] / n[i] + v[j] / n[j]
+            if se2 == 0:
+                raise ValueError("Two groups have no variation, so Games-Howell cannot be calculated.")
+            df = se2 ** 2 / ((v[i] / n[i]) ** 2 / (n[i] - 1) + (v[j] / n[j]) ** 2 / (n[j] - 1))
+            diff = m[i] - m[j]
+            q = abs(diff) / np.sqrt(se2 / 2)
+            p = float(stats.studentized_range.sf(q, k, df))
+            rows.append({"Group 1": names[i], "Group 2": names[j], "Mean difference": diff, "df": df, "p-value": min(p, 1.0)})
+    return pd.DataFrame(rows)
+
+
+def fisher_2x2(table):
+    """Fisher's exact test on a 2x2 table (two-sided). Returns p, odds ratio and its 95% CI."""
+    t = np.asarray(table, int)
+    if t.shape != (2, 2) or (t < 0).any():
+        raise ValueError("Fisher's exact test needs a 2 x 2 table of counts.")
+    if t.sum() == 0 or (t.sum(axis=0) == 0).any() or (t.sum(axis=1) == 0).any():
+        raise ValueError("A row or column of the table is empty, so the test cannot be calculated.")
+    p = float(stats.fisher_exact(t, alternative="two-sided")[1])
+    res = stats.contingency.odds_ratio(t)
+    lo, hi = res.confidence_interval(0.95)
+    return {"p": p, "odds_ratio": float(res.statistic), "ci": (float(lo), float(hi))}
+
+
+def one_sample(x, mu, conf=0.95):
+    """One-sample t-test and Wilcoxon signed-rank test against a hypothesized value mu."""
+    x = np.asarray(x, float)
+    x = x[~np.isnan(x)]
+    n = len(x)
+    if n < 3:
+        raise ValueError("Need at least 3 values.")
+    if x.std(ddof=1) == 0:
+        raise ValueError("All values are identical, so the test cannot be calculated.")
+    res = stats.ttest_1samp(x, mu)
+    se = x.std(ddof=1) / np.sqrt(n)
+    half = stats.t.ppf(1 - (1 - conf) / 2, n - 1) * se
+    out = {"n": n, "mean": float(x.mean()), "t": float(res.statistic), "df": n - 1, "p": float(res.pvalue),
+           "ci": (float(x.mean() - half), float(x.mean() + half)), "d": float((x.mean() - mu) / x.std(ddof=1)),
+           "wilcoxon_p": None, "wilcoxon_stat": None, "zeros": int((x == mu).sum())}
+    d = x - mu
+    if (d != 0).sum() >= 1:
+        try:
+            w = stats.wilcoxon(d, zero_method="wilcox")
+            out["wilcoxon_p"], out["wilcoxon_stat"] = float(w.pvalue), float(w.statistic)
+        except ValueError:
+            pass
+    return out
 
 
 def chi_square_independence(a, b):
@@ -145,6 +233,36 @@ def _paired_cols(df, key):
     return first, second, pair
 
 
+def _valid_vars(test, wanted, df):
+    """Keep only wizard-chosen variables that the chosen test's selectors will actually offer."""
+    numeric = state.numeric_columns(df)
+    groups = state.group_columns(df)
+    out = {}
+    y = wanted.get("y")
+    if y in numeric:
+        out["y"] = y
+    g = wanted.get("g")
+    if g in groups and g != y:
+        out["g"] = g
+    if wanted.get("c") in numeric:
+        out["c"] = wanted["c"]
+    a, b = wanted.get("a"), wanted.get("b")
+    if test.startswith("Paired") or test.startswith("Wilcoxon"):
+        ok = a in numeric and b in numeric and a != b
+    elif test.startswith("Fisher"):
+        two = [c for c in df.columns if df[c].nunique(dropna=True) == 2]
+        ok = a in two and b in two and a != b
+    else:
+        cats = state.group_columns(df, 15)
+        ok = a in cats and b in cats and a != b
+    if ok:
+        out["a"], out["b"] = a, b
+    mu = wanted.get("mu")
+    if isinstance(mu, (int, float)):
+        out["mu"] = float(mu)
+    return out
+
+
 def _page():
     st.subheader("Hypothesis tests on your data")
     st.caption("Pick a test, choose columns, and read the result. Each test lists its assumptions.")
@@ -155,11 +273,19 @@ def _page():
         st.markdown(
             "- Compare **two group means** → Two-sample t-test (or Mann-Whitney if data are very skewed).\n"
             "- Compare **before and after on the same people** → Paired t-test (or Wilcoxon).\n"
-            "- Compare **three or more group means** → One-way ANOVA (or Kruskal-Wallis).\n"
+            "- Compare **three or more group means** → One-way ANOVA, Welch ANOVA if the group spreads differ, or Kruskal-Wallis.\n"
+            "- Compare **one mean with a known value** → One-sample test.\n"
+            "- **Two categories, small counts** → Fisher's exact test.\n"
             "- Are **two categories related** (e.g. section and result)? → Chi-square test of independence.\n"
             "- Do category counts match **expected proportions**? → Chi-square goodness of fit.\n"
             "- Compare **two spreads** → F-test (sensitive to non-normal data).")
-    test = st.selectbox("Test", TESTS)
+    pick = st.session_state.pop("_wizard_pick", None)
+    if pick and pick.get("test") in TESTS:
+        st.session_state["htests_test"] = pick["test"]
+        for suffix, value in _valid_vars(pick["test"], pick.get("vars", {}), df).items():
+            st.session_state[pick["test"][:6] + suffix] = value
+        st.info("Opened from the Test Selector Wizard. Check the variables below, then read the result and its assumptions.")
+    test = st.selectbox("Test", TESTS, key="htests_test")
     alpha = st.selectbox("Significance level (α)", [0.01, 0.05, 0.10], index=1)
     key = test[:6]
 
@@ -314,7 +440,105 @@ def _page():
             c1, c2 = st.columns(2)
             c1.metric("U", f"{res.statistic:.1f}"); c2.metric("p-value", state.fmt_p(res.pvalue))
             state.decision(res.pvalue, alpha)
-            st.caption("H₀: the two groups have the same distribution. Does not assume normality.")
+            prob = float(res.statistic) / (len(a) * len(b))
+            st.write(f"Probability that a random value from **{chosen[0]}** is larger than one from **{chosen[1]}** "
+                     f"(ties count half) = **{prob:.3f}**. A value of 0.5 means no tendency either way.")
+            st.caption("H₀: the two groups have the same distribution. Does not assume normality. "
+                       "This test compares ranks. It is a comparison of medians only if both groups have the same shape and spread.")
+    elif test.startswith("Welch ANOVA"):
+        numeric, groups = state.numeric_columns(df), state.group_columns(df)
+        if not numeric or not groups:
+            st.warning("Needs a numeric column and a grouping column with 3 or more groups.")
+        else:
+            c1, c2 = st.columns(2)
+            y = c1.selectbox("Numeric outcome", numeric, key=key + "y")
+            options = [c for c in groups if c != y]
+            if not options:
+                st.warning("No separate grouping column is available.")
+                return
+            g = c2.selectbox("Grouping column", options, key=key + "g")
+            data = {str(k): v[y].dropna().values for k, v in df.groupby(g) if v[y].notna().sum() >= 2}
+            if len(data) < 3:
+                st.warning("Welch ANOVA is for 3 or more groups with 2 or more observations each. For 2 groups use the Welch two-sample t-test.")
+            else:
+                st.plotly_chart(px.box(df, x=g, y=y, points="all"), use_container_width=True)
+                try:
+                    r = welch_anova(list(data.values()))
+                except ValueError as error:
+                    st.warning(str(error))
+                    return
+                c1, c2, c3 = st.columns(3)
+                c1.metric("Welch F", f"{r['F']:.3f}"); c2.metric("df", f"{r['df1']}, {r['df2']:.1f}"); c3.metric("p-value", state.fmt_p(r["p"]))
+                st.dataframe(pd.DataFrame({"Group": list(data), "n": r["n"].astype(int), "Mean": r["means"].round(3), "SD": r["sds"].round(3)}),
+                             use_container_width=True, hide_index=True)
+                state.decision(r["p"], alpha)
+                if r["p"] <= alpha:
+                    try:
+                        gh = games_howell(list(data.values()), list(data))
+                        st.write("Games-Howell post-hoc comparisons (valid when variances are unequal):")
+                        st.dataframe(gh.round(4), use_container_width=True, hide_index=True)
+                    except ValueError as error:
+                        st.warning(str(error))
+                st.caption("H₀: all group means are equal. Does not assume equal variances. Assumes independent groups and roughly normal data or large samples.")
+    elif test.startswith("Fisher"):
+        cats = [c for c in df.columns if df[c].nunique(dropna=True) == 2]
+        if len(cats) < 2:
+            st.warning("Fisher's exact test needs two columns that each have exactly 2 categories (for example Gender and Pass/Fail).")
+        else:
+            c1, c2 = st.columns(2)
+            a = c1.selectbox("Row variable (2 categories)", cats, key=key + "a")
+            b = c2.selectbox("Column variable (2 categories)", [c for c in cats if c != a], key=key + "b")
+            table = pd.crosstab(df[a], df[b])
+            if table.shape != (2, 2):
+                st.warning("After removing missing values, one of the columns has fewer than 2 categories.")
+                return
+            st.write("Observed counts:")
+            st.dataframe(table, use_container_width=True)
+            try:
+                r = fisher_2x2(table.values)
+            except ValueError as error:
+                st.warning(str(error))
+                return
+            c1, c2 = st.columns(2)
+            c1.metric("p-value (two-sided)", state.fmt_p(r["p"])); c2.metric("Odds ratio (conditional estimate)", f"{r['odds_ratio']:.3f}")
+            st.write(f"95% confidence interval for the odds ratio: ({r['ci'][0]:.3f}, {r['ci'][1]:.3f}).")
+            state.decision(r["p"], alpha)
+            st.caption("H₀: the two variables are independent (odds ratio = 1). Exact test, so it is valid for small counts. "
+                       "Assumes each person is counted once.")
+    elif test.startswith("One-sample"):
+        numeric = state.numeric_columns(df)
+        if not numeric:
+            st.warning("Needs a numeric column.")
+        else:
+            c1, c2 = st.columns(2)
+            col = c1.selectbox("Numeric column", numeric, key=key + "c")
+            x = df[col].dropna()
+            mu = c2.number_input("Hypothesized mean (the value to compare with)", value=float(round(x.mean(), 2)) if len(x) else 0.0,
+                                 key=key + "mu", help="For example 50 if you ask: is the average mark 50?")
+            try:
+                r = one_sample(x, mu, 1 - alpha)
+            except ValueError as error:
+                st.warning(str(error))
+                return
+            st.write(f"n = {r['n']}, sample mean = **{r['mean']:.3f}**, hypothesized mean = **{mu:g}**.")
+            t1, t2 = st.tabs(["One-sample t-test", "Wilcoxon signed-rank"])
+            with t1:
+                c1, c2, c3 = st.columns(3)
+                c1.metric("t", f"{r['t']:.3f}"); c2.metric("df", r["df"]); c3.metric("p-value", state.fmt_p(r["p"]))
+                st.write(f"{int((1 - alpha) * 100)}% CI for the mean: ({r['ci'][0]:.3f}, {r['ci'][1]:.3f}). Cohen's d = {r['d']:.2f}.")
+                state.decision(r["p"], alpha)
+                st.caption("H₀: the population mean equals the hypothesized value. Assumes independent values and roughly normal data or a large sample.")
+            with t2:
+                if r["wilcoxon_p"] is None:
+                    st.warning("Every value equals the hypothesized value, so the Wilcoxon test cannot be calculated.")
+                else:
+                    c1, c2 = st.columns(2)
+                    c1.metric("W", f"{r['wilcoxon_stat']:.1f}"); c2.metric("p-value", state.fmt_p(r["wilcoxon_p"]))
+                    state.decision(r["wilcoxon_p"], alpha)
+                    if r["zeros"]:
+                        st.caption(f"{r['zeros']} value(s) equal the hypothesized value and were left out of this test.")
+                    st.caption("H₀: the values are symmetric around the hypothesized value. Does not assume normality, "
+                               "but assumes a roughly symmetric distribution, so it is a test of the median only when the data are symmetric.")
     else:
         out = _paired_cols(df, key)
         if out:

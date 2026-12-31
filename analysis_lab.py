@@ -12,6 +12,8 @@ from scipy import stats
 
 import state
 
+PAGES = {}   # filled by app.main so the wizard can open pages
+
 
 # ------------------------------------------------------------------ language helpers
 def _mode():
@@ -27,6 +29,17 @@ def say(text_en, text_ur=None, urdu=False):
     st.markdown(text_en)
     if urdu and text_ur:
         st.caption("🇵🇰 " + text_ur)
+
+
+def _qq(values, title):
+    values = np.asarray(values, float)
+    if len(values) < 3 or np.std(values) == 0:
+        st.caption("Not enough variation for a Q-Q plot.")
+        return
+    (osm, osr), (slope, icpt, _) = stats.probplot(values, dist="norm")
+    fig = px.scatter(x=osm, y=osr, labels={"x": "Theoretical quantiles", "y": "Sample quantiles"}, title=title)
+    fig.add_scatter(x=osm, y=slope * np.asarray(osm) + icpt, mode="lines", name="Normal line")
+    st.plotly_chart(fig, use_container_width=True)
 
 
 # ------------------------------------------------------------------ pure helpers (tested)
@@ -93,80 +106,132 @@ def normality(x):
     return float(stats.shapiro(x).pvalue), ""
 
 
-def looks_normal(x, alpha=0.05):
-    """Practical check: Shapiro p > alpha, or skewness small when n is large."""
+def evidence(x):
+    """Facts about one sample used by the wizard: n, skewness, Shapiro p, and whether a mean-based test is reasonable.
+
+    A mean-based (parametric) test is judged reasonable when the data look roughly normal (Shapiro, small n),
+    OR the sample is large (n >= 30) with only moderate skewness (|skew| < 2), where the central limit theorem helps.
+    A normality p-value alone is never the decision."""
     x = pd.Series(x).dropna().astype(float)
+    n = len(x)
     p, _ = normality(x)
-    if p is None:
-        return False
-    if len(x) >= 100:                      # with big samples Shapiro rejects trivial departures
-        return abs(float(stats.skew(x))) < 1
-    return p > alpha
+    sk = float(stats.skew(x)) if n > 2 and x.std() > 0 else float("nan")
+    normal = p is not None and p > 0.05
+    large_ok = n >= 30 and not np.isnan(sk) and abs(sk) < 2
+    return {"n": n, "p": p, "skew": sk, "ok": bool(normal or large_ok), "normal": bool(normal), "large_ok": bool(large_ok)}
 
 
-def recommend(goal, df, y=None, g=None, y2=None, paired=False, value=None):
-    """Return a dict: test, reason, checks (list), where (page title), warnings (list)."""
-    warn, checks = [], []
+def looks_normal(x, alpha=0.05):
+    """Backward-compatible helper: a mean-based test is reasonable for x (see evidence())."""
+    return evidence(x)["ok"]
+
+
+def _fmt(v, d=3):
+    return "n/a" if v is None or (isinstance(v, float) and np.isnan(v)) else f"{v:.{d}f}"
+
+
+def recommend(goal, df, y=None, g=None, y2=None, paired=False, value=None, independent=True, ordinal=False):
+    """Recommend a test. Returns dict: test, pick (htests test name + variables), reason, evidence rows, warnings, where.
+
+    The decision uses study design (independence), measurement scale (ordinal), sample size, skewness,
+    normality and equality of variances together, never a single p-value."""
+    warn, rows = [], []
+    if goal != "paired" and not independent:
+        return {"error": "Your rows are not independent (the same person appears more than once, or the data are clustered). "
+                         "The simple tests in this app assume independent rows. Use a paired design if there are exactly two "
+                         "measurements per person, or ask your teacher about repeated-measures or mixed models."}
+    if ordinal:
+        warn.append("Ordered scores (ratings, grades) are not truly numeric, so rank-based tests are recommended.")
+
+    def ev_row(label, e):
+        rows.append((label, f"n = {e['n']}, skewness = {_fmt(e['skew'], 2)}, Shapiro p = {_fmt(e['p'], 4)}"))
+
     if goal == "groups":
         data = df[[y, g]].dropna()
-        groups = [v[y].astype(float).values for _, v in data.groupby(g) if len(v) > 0]
-        names = [str(k) for k, v in data.groupby(g) if len(v) > 0]
-        k = len(groups)
         if data[y].astype(float).nunique() < 2:
             return {"error": "The outcome has the same value in every row, so there is nothing to compare."}
+        parts = [(str(k), v[y].astype(float).values) for k, v in data.groupby(g) if len(v) > 0]
+        k = len(parts)
         if k < 2:
             return {"error": "The grouping variable needs at least 2 groups with data."}
-        small = [n for n, v in zip(names, groups) if len(v) < 3]
+        small = [n for n, v in parts if len(v) < 3]
         if small:
             return {"error": "Each group needs at least 3 values. Too small: " + ", ".join(small)}
-        normal = all(looks_normal(v) for v in groups)
-        checks.append(("Each group roughly normal", normal))
-        if min(len(v) for v in groups) < 15:
-            warn.append("Some groups are small (under 15). Normality checks have low power, so judge the histogram too.")
+        evs = []
+        for name, v in parts:
+            e = evidence(v); evs.append(e); ev_row(f"Group {name}", e)
+        all_ok = all(e["ok"] for e in evs)
+        lev_p, ratio = variance_check([v for _, v in parts])
+        if lev_p is not None:
+            rows.append(("Equal spread (Levene)", f"p = {lev_p:.4f}, largest/smallest variance = {ratio:.2f}"))
+        unequal = lev_p is not None and (lev_p <= 0.05 or ratio > 3)
+        if min(len(v) for _, v in parts) < 15:
+            warn.append("Some groups are small (under 15). Normality checks are weak here, so look at the plots too.")
         if k == 2:
-            if normal:
-                return {"test": "Two-sample t-test (Welch)", "where": "Statistical Inference",
-                        "reason": "Numeric outcome, 2 independent groups, values look roughly normal. Welch does not assume equal variances.",
-                        "checks": checks, "warnings": warn}
-            return {"test": "Mann-Whitney U test", "where": "Statistical Inference",
-                    "reason": "Numeric outcome, 2 independent groups, but at least one group does not look normal. A rank-based test is safer.",
-                    "checks": checks, "warnings": warn}
-        if normal:
-            return {"test": "One-way ANOVA", "where": "Statistical Inference",
-                    "reason": f"Numeric outcome, {k} independent groups, values look roughly normal.",
-                    "checks": checks, "warnings": warn + ["If ANOVA is significant, a post-hoc comparison is needed to know which groups differ."]}
-        return {"test": "Kruskal-Wallis test", "where": "Statistical Inference",
-                "reason": f"Numeric outcome, {k} independent groups, but normality is doubtful.",
-                "checks": checks, "warnings": warn}
+            if all_ok and not ordinal:
+                return {"test": "Two-sample t-test (Welch)", "pick": {"test": "Two-sample t-test (Welch)"},
+                        "reason": "Measured numbers, 2 independent groups, and a mean-based test is reasonable for the data. "
+                                  "The Welch version is used because it stays valid when the spreads differ.",
+                        "evidence": rows, "warnings": warn, "where": "Statistical Inference"}
+            return {"test": "Mann-Whitney U test", "pick": {"test": "Mann-Whitney U (non-parametric, 2 groups)"},
+                    "reason": "2 independent groups and a mean-based test is not clearly suitable (ordered scores, or small and skewed groups). "
+                              "A rank-based test is safer.",
+                    "evidence": rows, "warnings": warn + ["Mann-Whitney compares ranks. Read it as a median comparison only if the groups have the same shape."],
+                    "where": "Statistical Inference"}
+        if all_ok and not ordinal:
+            if unequal:
+                return {"test": "Welch ANOVA", "pick": {"test": "Welch ANOVA (unequal variances, 3+ groups)"},
+                        "reason": f"{k} independent groups, a mean-based test is reasonable, but the group spreads look unequal, so Welch ANOVA is safer than ordinary ANOVA.",
+                        "evidence": rows, "warnings": warn + ["If significant, use the Games-Howell comparisons shown with the result."], "where": "Statistical Inference"}
+            return {"test": "One-way ANOVA", "pick": {"test": "One-way ANOVA"},
+                    "reason": f"{k} independent groups, a mean-based test is reasonable, and the spreads look similar.",
+                    "evidence": rows, "warnings": warn + ["If significant, a post-hoc comparison is needed to know which groups differ."],
+                    "where": "Statistical Inference"}
+        return {"test": "Kruskal-Wallis test", "pick": {"test": "Kruskal-Wallis (non-parametric, 3+ groups)"},
+                "reason": f"{k} independent groups and a mean-based test is not clearly suitable (ordered scores, or small and skewed groups).",
+                "evidence": rows, "warnings": warn, "where": "Statistical Inference"}
+
     if goal == "paired":
         data = df[[y, y2]].dropna().astype(float)
         if len(data) < 5:
             return {"error": "Need at least 5 complete pairs."}
         diff = data[y] - data[y2]
-        normal = looks_normal(diff)
-        checks.append(("Differences roughly normal", normal))
-        if len(data) < 15:
-            warn.append("Few pairs (under 15). Check the histogram of differences as well.")
-        if normal:
-            return {"test": "Paired t-test", "where": "Statistical Inference",
-                    "reason": "Same subjects measured twice and the differences look roughly normal.",
-                    "checks": checks, "warnings": warn}
-        return {"test": "Wilcoxon signed-rank test", "where": "Statistical Inference",
-                "reason": "Same subjects measured twice, but the differences do not look normal.",
-                "checks": checks, "warnings": warn}
+        if diff.std() == 0:
+            return {"error": "All differences are identical, so there is nothing to test."}
+        e = evidence(diff); ev_row("Differences (first - second)", e)
+        if e["n"] < 15:
+            warn.append("Few pairs (under 15). Check the histogram of the differences too.")
+        if e["ok"] and not ordinal:
+            return {"test": "Paired t-test", "pick": {"test": "Paired t-test"},
+                    "reason": "The same subjects were measured twice and a mean-based test is reasonable for the differences.",
+                    "evidence": rows, "warnings": warn, "where": "Statistical Inference"}
+        return {"test": "Wilcoxon signed-rank test", "pick": {"test": "Wilcoxon signed-rank (non-parametric, paired)"},
+                "reason": "The same subjects were measured twice, but a mean-based test is not clearly suitable for the differences.",
+                "evidence": rows, "warnings": warn, "where": "Statistical Inference"}
+
     if goal == "relationship":
         data = df[[y, y2]].dropna().astype(float)
         if len(data) < 5:
             return {"error": "Need at least 5 complete pairs."}
-        both = looks_normal(data[y]) and looks_normal(data[y2])
-        checks.append(("Both variables roughly normal", both))
-        warn.append("Correlation does not prove cause and effect. Look at the scatter plot for curves and outliers.")
-        if both:
-            return {"test": "Pearson correlation (and simple regression)", "where": "Regression & Correlation",
-                    "reason": "Two numeric variables that look roughly normal.", "checks": checks, "warnings": warn}
-        return {"test": "Spearman rank correlation", "where": "Regression & Correlation",
-                "reason": "Two numeric variables, but at least one does not look normal or may have outliers.",
-                "checks": checks, "warnings": warn}
+        if data[y].std() == 0 or data[y2].std() == 0:
+            return {"error": "One variable has the same value in every row, so a correlation cannot be calculated."}
+        e1, e2 = evidence(data[y]), evidence(data[y2])
+        ev_row(y, e1); ev_row(y2, e2)
+        pr = float(stats.pearsonr(data[y], data[y2])[0]); sr = float(stats.spearmanr(data[y], data[y2])[0])
+        rows.append(("Pearson r / Spearman rho", f"{pr:.3f} / {sr:.3f}"))
+        gap = abs(pr - sr)
+        warn.append("Look at the scatter plot below: curves, clusters and outliers matter more than any p-value. "
+                    "Correlation does not prove cause and effect.")
+        if gap > 0.10:
+            warn.append("Pearson and Spearman differ noticeably, which often means a curved relationship or outliers.")
+        if e1["ok"] and e2["ok"] and gap <= 0.10 and not ordinal:
+            return {"test": "Pearson correlation (and simple regression)", "pick": {"page": "regression"},
+                    "reason": "Two measured numbers, a mean-based method is reasonable for both, and Pearson and Spearman agree (the relationship looks roughly linear).",
+                    "evidence": rows, "warnings": warn, "where": "Regression & Correlation"}
+        return {"test": "Spearman rank correlation", "pick": {"page": "regression"},
+                "reason": "Ordered scores, or the data are skewed/curved/have outliers, so a rank-based correlation is safer.",
+                "evidence": rows, "warnings": warn, "where": "Regression & Correlation"}
+
     if goal == "association":
         data = df[[y, y2]].dropna()
         table = pd.crosstab(data[y], data[y2])
@@ -174,27 +239,37 @@ def recommend(goal, df, y=None, g=None, y2=None, paired=False, value=None):
             return {"error": "Both variables need at least 2 categories."}
         expected = stats.contingency.expected_freq(table.values)
         low = float((expected < 5).mean())
-        checks.append(("Expected counts of 5 or more in most cells", low <= .2))
-        if table.shape == (2, 2) and low > 0:
-            return {"test": "Fisher's exact test", "where": "Statistical Inference (use chi-square page for the table)",
-                    "reason": "2 x 2 table with small expected counts.", "checks": checks, "warnings": warn}
+        rows.append(("Table size", f"{table.shape[0]} x {table.shape[1]}"))
+        rows.append(("Cells with expected count below 5", f"{100 * low:.0f}%"))
+        if table.shape == (2, 2) and (low > 0 or table.values.sum() < 40):
+            return {"test": "Fisher's exact test", "pick": {"test": "Fisher's exact test (2x2 table)"},
+                    "reason": "2 x 2 table with small expected counts or a small total, so the exact test is preferred.",
+                    "evidence": rows, "warnings": warn, "where": "Statistical Inference"}
         if low > .2:
             warn.append("More than 20% of cells have expected count below 5. Combine categories or collect more data.")
-        return {"test": "Chi-square test of independence", "where": "Statistical Inference",
-                "reason": "Two categorical variables.", "checks": checks, "warnings": warn}
+        return {"test": "Chi-square test of independence", "pick": {"test": "Chi-square test of independence"},
+                "reason": "Two categorical variables with adequate expected counts.", "evidence": rows, "warnings": warn,
+                "where": "Statistical Inference"}
+
     if goal == "one_mean":
         x = df[y].dropna().astype(float)
         if len(x) < 3:
             return {"error": "Need at least 3 values."}
-        normal = looks_normal(x)
-        checks.append(("Values roughly normal", normal))
-        if len(x) < 15:
-            warn.append("Small sample (under 15). Check the histogram as well.")
-        if normal:
-            return {"test": "One-sample t-test", "where": "Z and t Tests",
-                    "reason": "One numeric variable compared with a known value, roughly normal.", "checks": checks, "warnings": warn}
-        return {"test": "Wilcoxon signed-rank test (one sample)", "where": "Statistical Inference",
-                "reason": "One numeric variable compared with a known value, but not normal.", "checks": checks, "warnings": warn}
+        if x.std() == 0:
+            return {"error": "All values are identical, so there is nothing to test."}
+        e = evidence(x); ev_row(y, e)
+        if value is not None:
+            rows.append(("Value to compare with", f"{value:g}"))
+        if e["n"] < 15:
+            warn.append("Small sample (under 15). Check the histogram too.")
+        if e["ok"] and not ordinal:
+            return {"test": "One-sample t-test", "pick": {"test": "One-sample test (t-test and Wilcoxon)", "vars": {"c": y, "mu": value}},
+                    "reason": "One measured number compared with a known value, and a mean-based test is reasonable.",
+                    "evidence": rows, "warnings": warn, "where": "Statistical Inference"}
+        return {"test": "Wilcoxon signed-rank test (one sample)", "pick": {"test": "One-sample test (t-test and Wilcoxon)", "vars": {"c": y, "mu": value}},
+                "reason": "One number compared with a known value, but a mean-based test is not clearly suitable.",
+                "evidence": rows, "warnings": warn + ["The one-sample Wilcoxon test assumes a roughly symmetric distribution."],
+                "where": "Statistical Inference"}
     return {"error": "Unknown goal."}
 
 
@@ -295,12 +370,13 @@ def test_selector_page():
     kinds = {c: column_kind(df[c]) for c in df.columns}
     nums = [c for c in df.columns if kinds[c] == "numeric"]
     cats = [c for c in df.columns if kinds[c] == "category"]
-    say("**This wizard recommends. You decide.** Check your study design and the assumptions before you use any test.",
-        "Yeh wizard sirf mashwara deta hai. Aakhri faisla aap apne study design ke mutabiq karein.", urdu)
+    say("**This wizard recommends. You decide.** It looks at your study design, the type of measurement, sample size, "
+        "skewness and spread. It never chooses from one p-value alone.",
+        "Yeh wizard sirf mashwara deta hai. Faisla aap study design dekh kar karein.", urdu)
     goal_label = st.selectbox("1. What do you want to find out?", list(GOALS))
     goal = GOALS[goal_label]
     y = g = y2 = None
-    ready = True
+    value = None
     if goal == "groups":
         if not nums or not cats:
             st.warning("You need one numeric column and one category column for this question."); return
@@ -317,35 +393,62 @@ def test_selector_page():
         y = st.selectbox("2. First number", nums)
         y2 = st.selectbox("3. Second number", [c for c in nums if c != y])
     elif goal == "association":
-        pool = cats
-        if len(pool) < 2:
+        if len(cats) < 2:
             st.warning("You need two category columns."); return
-        y = st.selectbox("2. First category", pool)
-        y2 = st.selectbox("3. Second category", [c for c in pool if c != y])
+        y = st.selectbox("2. First category", cats)
+        y2 = st.selectbox("3. Second category", [c for c in cats if c != y])
     else:
         if not nums:
             st.warning("You need a numeric column."); return
         y = st.selectbox("2. Number to test", nums)
-    if not ready:
-        return
+        value = st.number_input("3. Value to compare with (hypothesized mean)", value=float(round(df[y].mean(), 2)))
+
+    independent, ordinal = True, False
+    if goal != "association":
+        st.markdown("**About your study (the data cannot tell the wizard this):**")
+        c1, c2 = st.columns(2)
+        if goal != "paired":
+            independent = c1.radio("Rows", ["Each row is a different, independent person/item",
+                                            "Same person appears in several rows, or rows are clustered"]).startswith("Each")
+        ordinal = c2.radio("Type of measurement", ["Measured numbers (marks, height, income)",
+                                                   "Ordered scores (ratings 1-5, grades)"]).startswith("Ordered")
     if not st.button("Recommend a test", type="primary"):
         return
-    rec = recommend(goal, df, y=y, g=g, y2=y2)
+    rec = recommend(goal, df, y=y, g=g, y2=y2, value=value, independent=independent, ordinal=ordinal)
     if "error" in rec:
         st.error(rec["error"]); return
     st.success(f"Suggested test: **{rec['test']}**")
     st.markdown(f"**Why:** {rec['reason']}")
-    for label, ok in rec["checks"]:
-        st.write(("✅ " if ok else "⚠️ ") + label)
+    if rec["evidence"]:
+        st.markdown("**Evidence used**")
+        st.dataframe(pd.DataFrame(rec["evidence"], columns=["Check", "Result"]), use_container_width=True, hide_index=True)
     for w in rec["warnings"]:
         st.warning(w)
+    if goal == "relationship":
+        st.plotly_chart(px.scatter(df, x=y, y=y2, trendline=None), use_container_width=True)
     st.info(f"Where to run it in this app: **{rec['where']}**")
+
+    pick = rec.get("pick", {})
+    target = "regression" if pick.get("page") == "regression" else "htests"
+    if target == "htests" and pick.get("test"):
+        vars_ = dict(pick.get("vars", {}))
+        if goal == "groups":
+            vars_.update({"y": y, "g": g})
+        elif goal == "paired":
+            vars_.update({"a": y, "b": y2})
+        elif goal == "association":
+            vars_.update({"a": y, "b": y2})
+        if "mu" in vars_ and vars_["mu"] is None:
+            vars_.pop("mu")
+        st.session_state["_wizard_pick"] = {"test": pick["test"], "vars": vars_}
+    if target in PAGES and st.button(f"Open the working test: {rec['test']}" if target == "htests" else "Open Regression & Correlation"):
+        st.switch_page(PAGES[target])
     if urdu:
-        st.caption("🇵🇰 Upar jo test likha hai woh aapke data ki qism aur groups ke hisaab se chuna gaya hai. "
-                   "Pehle Assumption Checker chala kar dekh lein.")
+        st.caption("🇵🇰 Test ka intikhab aapke data ki qism, sample size, spread aur study design dekh kar hua hai. Pehle Assumption Checker bhi chala lein.")
     if adv:
-        st.caption("Rule used: normality judged by Shapiro-Wilk at 5% (or |skewness| < 1 when n ≥ 100). "
-                   "Independence of observations and the study design cannot be checked from the data and remain your responsibility.")
+        st.caption("Rule: a mean-based method is judged reasonable if Shapiro p > 0.05, or n ≥ 30 with |skewness| < 2 (central limit theorem). "
+                   "3+ groups: ordinary ANOVA only if Levene p > 0.05 and variance ratio ≤ 3, otherwise Welch ANOVA. "
+                   "Independence and the study design remain your responsibility.")
     else:
         st.caption("Every test also assumes that each row is an independent observation (one person counted once).")
 
@@ -385,18 +488,18 @@ def assumption_page():
         rows.append({"Group": k, "n": len(v), "Shapiro p": None if p is None else round(p, 4),
                      "Skewness": None if np.isnan(sk) else round(sk, 2), "Result": verdict})
     st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
-    tab1, tab2 = st.tabs(["Histogram", "Q-Q plot"])
+    tab1, tab2 = st.tabs(["Histogram", "Q-Q plot (each group)"])
     with tab1:
         st.plotly_chart(px.histogram(data, x=y, color=g, nbins=15, barmode="overlay", opacity=.65), use_container_width=True)
     with tab2:
-        first = next(iter(parts.values()))
-        if len(first) >= 3:
-            (osm, osr), (slope, icpt, _) = stats.probplot(first, dist="norm")
-            fig = px.scatter(x=osm, y=osr, labels={"x": "Theoretical quantiles", "y": "Sample quantiles"},
-                             title=f"Q-Q plot ({next(iter(parts))})")
-            fig.add_scatter(x=osm, y=slope * np.asarray(osm) + icpt, mode="lines", name="Normal line")
-            st.plotly_chart(fig, use_container_width=True)
-            st.caption("Points close to the line suggest normality.")
+        names = list(parts)
+        shown = names[:12]
+        if len(names) > 12:
+            st.caption(f"Showing the first 12 of {len(names)} groups.")
+        for tab, name in zip(st.tabs(shown), shown):
+            with tab:
+                _qq(parts[name], f"Q-Q plot: {name}")
+    st.caption("Points close to the line suggest normality. Judge the plots together with the p-values and the sample size, not the p-value alone.")
 
     if g and len(parts) >= 2:
         st.markdown("#### 2. Equal variances (spread) across groups")
@@ -412,6 +515,22 @@ def assumption_page():
                 st.caption("🇵🇰 Agar p 0.05 se chhota ho to groups ka phailao barabar nahi. Welch wala test istemal karein.")
             if adv:
                 st.caption("Levene (Brown-Forsythe, median-centred) is robust to non-normality. H0: all group variances are equal.")
+
+    if g and len(parts) >= 2:
+        st.markdown("#### 3. Residual normality (the assumption behind ANOVA)")
+        say("ANOVA assumes the **residuals** (each value minus its own group mean) are roughly normal, not the raw pooled data.",
+            "ANOVA mein residuals (value minus group ka average) ka normal hona zaroori hai.", urdu)
+        resid = np.concatenate([v - v.mean() for v in parts.values() if len(v) >= 2])
+        p, note = normality(resid)
+        if p is None:
+            st.info(note or "Not enough data for a residual check.")
+        else:
+            sk = float(stats.skew(resid)) if resid.std() > 0 else float("nan")
+            st.write(f"Shapiro-Wilk on residuals: p = **{p:.4f}** · skewness = **{sk:.2f}** · n = {len(resid)}")
+            (st.success if p > .05 else st.warning)(
+                "Residuals look roughly normal." if p > .05 else
+                "Residuals do not look normal. With large samples ANOVA is fairly robust; with small samples consider Kruskal-Wallis.")
+            _qq(resid, "Q-Q plot of residuals")
 
     st.markdown("#### Limits of these checks")
     st.caption("• With **small samples** these tests often miss real problems; with **very large samples** they flag tiny, harmless departures. "
