@@ -4,3 +4,7 @@ numpy
 scipy
 plotly
 openpyxl
+
+pypdf
+python-docx
+pillow

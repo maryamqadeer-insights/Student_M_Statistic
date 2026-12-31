@@ -172,6 +172,39 @@ def tutor_page():
     use_data = st.checkbox("Let the tutor see a summary of my active dataset (column names and basic statistics only, never the rows)")
     df, _ = state.get_dataset()
     summary = cloud.dataset_summary(df) if (use_data and df is not None) else ""
+
+    # ---- optional upload: Word / PDF / text / picture ----
+    material = st.session_state.get("tutor_material")
+    with st.expander("📎 Upload a question paper, notes or a picture (optional)", expanded=bool(material)):
+        st.caption("PDF, Word (.docx), text, PNG or JPG, up to 5 MB. The file is read only for this visit and is not saved. "
+                   "It is sent to the free AI service, so do not upload ID cards or personal information.")
+        up = st.file_uploader("Choose a file", type=["pdf", "docx", "txt", "png", "jpg", "jpeg"], key="tutor_upload")
+        if up is not None and (material is None or material.get("name") != up.name):
+            raw = up.getvalue()
+            if len(raw) > cloud.MAX_UPLOAD_MB * 1024 * 1024:
+                st.error(f"This file is larger than {cloud.MAX_UPLOAD_MB} MB. Please use a smaller file.")
+            elif up.name.lower().endswith((".png", ".jpg", ".jpeg")):
+                url = _safe(cloud.prepare_image, raw)
+                if url:
+                    material = {"name": up.name, "text": "", "image": url, "note": ""}
+                    st.session_state["tutor_material"] = material
+            else:
+                text, note = cloud.extract_text(up.name, raw)
+                if text:
+                    material = {"name": up.name, "text": text, "image": None, "note": note}
+                    st.session_state["tutor_material"] = material
+                else:
+                    st.error(note or "Nothing could be read from this file.")
+        if material:
+            kind = "picture" if material.get("image") else f"{len(material['text']):,} characters of text"
+            st.success(f"Ready: **{material['name']}** ({kind}). Now ask your question below, for example "
+                       "\"Solve question 3 step by step\" or \"Explain this theory question\".")
+            if material.get("note"):
+                st.caption(material["note"])
+            if st.button("Remove this file"):
+                st.session_state.pop("tutor_material", None)
+                st.rerun()
+
     history = st.session_state.setdefault("tutor_chat", [])
     for message in history:
         with st.chat_message(message["role"]):
@@ -186,10 +219,12 @@ def tutor_page():
         with st.chat_message("user"):
             st.markdown(question)
         with st.chat_message("assistant"):
-            with st.spinner("Thinking..."):
-                reply = _safe(cloud.ask_tutor, history, summary)
+            with st.spinner("Reading and thinking..." if material else "Thinking..."):
+                reply = _safe(cloud.ask_tutor, history, summary,
+                              (material or {}).get("text", ""), (material or {}).get("image"))
             if reply:
                 st.markdown(reply)
+                st.caption("AI can make mistakes, especially in arithmetic. Check final numbers with a calculator or the tools in this app.")
                 history.append({"role": "assistant", "content": reply})
                 st.session_state["tutor_count"] = st.session_state.get("tutor_count", 0) + 1
             else:

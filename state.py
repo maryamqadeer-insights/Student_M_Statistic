@@ -55,7 +55,7 @@ def need_data(extra_sample=None):
     """Return the active dataset, or show a friendly prompt and return None."""
     df, name = get_dataset()
     if df is None or df.empty:
-        st.info("No data is loaded yet. Open **Descriptive statistics** and choose your data, or use the sample below.")
+        st.info("No data is loaded yet. Open **Data Management** to type, paste, upload or choose data, or use the sample below.")
         if st.button("Load sample data"):
             set_dataset(sample_df(), "Sample data (simulated)")
             st.rerun()
@@ -63,7 +63,7 @@ def need_data(extra_sample=None):
             set_dataset(extra_sample(), "Sample monthly series (simulated)")
             st.rerun()
         return None
-    st.caption(f"Active dataset: **{name}** ({len(df)} rows, {df.shape[1]} columns). Change it on the Descriptive statistics page.")
+    st.caption(f"Active dataset: **{name}** ({len(df)} rows, {df.shape[1]} columns). Change it in Data Management.")
     return df
 
 
