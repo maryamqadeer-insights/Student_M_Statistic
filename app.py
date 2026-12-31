@@ -8,6 +8,7 @@ import plotly.express as px
 import streamlit as st
 
 import account
+import analysis_lab
 import clean
 import distributions
 import htests
@@ -384,6 +385,7 @@ def main():
         "account": P(account.account_page, title="Sign In / Create Account", icon="🔐", url_path="account"),
         "home": P(home_page, title="Dashboard", icon="🏠", url_path="dashboard", default=True),
         "manage_data": P(data_management_page, title="Data Management", icon="📁", url_path="data-management"),
+        "check": P(analysis_lab.data_check_page, title="Smart Data Check", icon="🧹", url_path="data-check"),
         "data": P(data_page, title="Data & Descriptive Statistics", icon="📊", url_path="descriptive-statistics"),
         "dist": P(distributions.page, title="Probability & Distributions", icon="🔔", url_path="distributions"),
         "prob": P(probability.page, title="Probability and Bayes", icon="🎯", url_path="probability"),
@@ -398,6 +400,8 @@ def main():
         "visual": P(visual.page, title="Visualization Studio", icon="🎨", url_path="visualization"),
         "guide": P(learn.guide_page, title="Which Test Should I Use?", icon="🧭", url_path="which-test"),
         "notes": P(learn.notes_page, title="Notes, Formulas & Quiz", icon="📝", url_path="notes"),
+        "wizard": P(analysis_lab.test_selector_page, title="Test Selector Wizard", icon="🧭", url_path="test-selector"),
+        "assume": P(analysis_lab.assumption_page, title="Assumption Checker", icon="✅", url_path="assumptions"),
         "hub": P(learn.sources_page, title="PBS / SBP Data Hub", icon="🇵🇰", url_path="data-hub"),
         "student": P(school.student_page, title="My Classes", icon="🎓", url_path="my-classes"),
         "teacher": P(school.teacher_page, title="Teacher Desk", icon="👩‍🏫", url_path="teacher-desk"),
@@ -406,7 +410,8 @@ def main():
     })
     groups = {
         "🔐 Account": ["account"],
-        "Start": ["home", "manage_data", "data", "visual"],
+        "Start": ["home", "manage_data", "check", "data", "visual"],
+        "Analysis Lab": ["wizard", "assume"],
         "Probability & Distributions": ["dist", "prob", "normal"],
         "Sampling & Inference": ["clt", "ci", "tests", "anim", "htests"],
         "Relationships & Time": ["regression", "ts"],
