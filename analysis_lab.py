@@ -171,7 +171,7 @@ def recommend(goal, df, y=None, g=None, y2=None, paired=False, value=None, indep
             if all_ok and not ordinal:
                 return {"test": "Two-sample t-test (Welch)", "pick": {"test": "Two-sample t-test (Welch)"},
                         "reason": "Measured numbers, 2 independent groups, and a mean-based test is reasonable for the data. "
-                                  "The Welch version is used because it stays valid when the spreads differ.",
+                                  "The Welch version is used by default because it stays valid whether or not the spreads are equal.",
                         "evidence": rows, "warnings": warn, "where": "Statistical Inference"}
             return {"test": "Mann-Whitney U test", "pick": {"test": "Mann-Whitney U (non-parametric, 2 groups)"},
                     "reason": "2 independent groups and a mean-based test is not clearly suitable (ordered scores, or small and skewed groups). "
@@ -441,8 +441,10 @@ def test_selector_page():
         if "mu" in vars_ and vars_["mu"] is None:
             vars_.pop("mu")
         st.session_state["_wizard_pick"] = {"test": pick["test"], "vars": vars_}
-    if target in PAGES and st.button(f"Open the working test: {rec['test']}" if target == "htests" else "Open Regression & Correlation"):
-        st.switch_page(PAGES[target])
+    if target in PAGES:
+        # page_link navigates without re-running this page, so the chosen test and variables stay in session state
+        st.page_link(PAGES[target], icon="➡️",
+                     label=f"Open the working test: {rec['test']}" if target == "htests" else "Open Regression & Correlation")
     if urdu:
         st.caption("🇵🇰 Test ka intikhab aapke data ki qism, sample size, spread aur study design dekh kar hua hai. Pehle Assumption Checker bhi chala lein.")
     if adv:
