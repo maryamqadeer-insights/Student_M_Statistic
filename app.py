@@ -19,6 +19,7 @@ import regression
 import sampling
 import school
 import state
+import workspace_ui
 import timeseries
 import visual
 
@@ -332,7 +333,8 @@ def data_management_page():
         st.divider(); st.markdown("**Current active dataset**")
         st.write(f"{active_name} · {len(active)} rows · {active.shape[1]} columns")
         if st.button("Clear active dataset"):
-            st.session_state.pop("dataset", None); st.session_state.pop("dataset_name", None); st.rerun()
+            state.clear_dataset(); st.rerun()
+        workspace_ui.workspace_sections()
 
 
 def data_page():

@@ -1,0 +1,47 @@
+STUDENT M STATISTIC - PHASE 2: DATA WORKSPACE
+=============================================
+
+NEW FILES
+  workspace.py        Core logic: original copy, undo/redo, history, dictionary, column tools, comparison
+  workspace_ui.py     The screens (inside existing pages - no new menu items)
+  tests/workspace_tests.py   35 tests for every new operation
+
+CHANGED FILES
+  state.py            set_dataset() now starts a fresh workspace; new clear_dataset()
+  app.py              Data Management: tabs (Variable dictionary, Columns, History, Original vs current)
+  analysis_lab.py     Smart Data Check: Undo/Redo/Original bar; cleaning buttons now create history steps;
+                      "Original vs cleaned" and "Cleaning history" sections
+
+WHAT YOU CAN DO NOW
+  1. Original data is always kept untouched. Press "Original" to return to it (this can be undone too).
+  2. Variable Dictionary: description, unit, measurement scale (Nominal/Ordinal/Interval/Ratio),
+     research role (ID, Dependent, Independent, Grouping, Control) and missing-value codes (e.g. -99).
+     Saved while you move between pages. Download / upload as CSV. Gentle warnings for odd roles.
+  3. Missing-value codes can be turned into real blanks in one undoable step.
+  4. Columns: rename (dictionary follows), delete (asks confirmation), reorder, change type
+     (shows how many values would become blank before you confirm).
+  5. Undo / Redo (last 10 steps), a cleaning log you can download, named versions (up to 5).
+  6. Original vs current: rows, columns, missing cells, duplicates, per-column means and SDs.
+
+SAFETY
+  - Loading new data starts a new workspace (old history is cleared, by design).
+  - Deleting all columns is blocked. Duplicate or empty column names are blocked.
+  - Data lives only in the browser session (same as before). Nothing new is sent anywhere.
+
+TESTS (all pass)
+  Phase 1 known-answer tests ........ 28/28
+  Phase 2 workspace tests ........... 35/35
+  Page-level run through the app .... 28/28 (load, edit dictionary, rename, delete+confirm,
+                                     cancel, undo/redo, reorder, cleaning buttons, restore, clear)
+  Earlier lab and smoke tests ....... 43 ok, 0 failures
+  Run: python tests/known_answer_tests.py   and   python tests/workspace_tests.py
+
+KNOWN LIMITS
+  - Undo keeps 10 steps; a 27,000-row file uses more memory per step on the free Streamlit plan.
+  - The live Streamlit screen (tabs, data editor) was tested with a simulated Streamlit, not a browser.
+    Please check it once on the real app after upload.
+
+UPLOAD TO GITHUB (replace/add these 5 files + tests folder file)
+  workspace.py (new), workspace_ui.py (new), state.py, app.py, analysis_lab.py
+  optional: tests/workspace_tests.py, CHANGELOG_PHASE2.txt
+  Then reboot the app. No SQL, no Secrets change.

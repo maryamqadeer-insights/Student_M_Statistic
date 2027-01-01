@@ -11,6 +11,8 @@ import streamlit as st
 from scipy import stats
 
 import state
+import workspace as W
+import workspace_ui
 
 PAGES = {}   # filled by app.main so the wizard can open pages
 
@@ -296,6 +298,7 @@ def data_check_page():
     say("This page **only reports** problems. Nothing is changed unless you press an apply button.",
         "Yeh page sirf report dikhata hai. Aap button dabayein ge tab hi data badle ga.", urdu)
     st.caption(f"Active dataset: **{name}** · {len(df):,} rows · {df.shape[1]} columns")
+    workspace_ui.toolbar("chk")
     prof = profile(df)
     dup = int(df.duplicated().sum())
     m1, m2, m3, m4 = st.columns(4)
@@ -327,7 +330,7 @@ def data_check_page():
 
     st.markdown("#### Optional fixes (a cleaned copy becomes the new active dataset)")
     if dup and st.button("Remove duplicate rows"):
-        state.set_dataset(df.drop_duplicates().reset_index(drop=True), f"{name} (duplicates removed)")
+        W.apply(st.session_state, df.drop_duplicates().reset_index(drop=True), "Removed duplicate rows", f"{dup} row(s) removed")
         st.success(f"Removed {dup} duplicate row(s).")
         st.rerun()
     miss_cols = list(prof.loc[prof["Missing"] > 0, "Column"])
@@ -335,20 +338,26 @@ def data_check_page():
         pick = st.multiselect("Columns with missing values", miss_cols)
         c1, c2 = st.columns(2)
         if pick and c1.button("Drop rows missing in these columns"):
-            state.set_dataset(df.dropna(subset=pick).reset_index(drop=True), f"{name} (rows with missing removed)")
+            new = df.dropna(subset=pick).reset_index(drop=True)
+            W.apply(st.session_state, new, "Removed rows with missing values", f"{len(df) - len(new):,} row(s) removed; columns: {', '.join(map(str, pick))}")
             st.rerun()
         num_pick = [c for c in pick if column_kind(df[c]) == "numeric"]
         if num_pick and c2.button("Fill numeric ones with the median"):
             new = df.copy()
             for c in num_pick:
                 new[c] = new[c].fillna(new[c].median())
-            state.set_dataset(new, f"{name} (median-filled)")
+            W.apply(st.session_state, new, "Filled missing with median", "columns: " + ", ".join(map(str, num_pick)))
             st.rerun()
         if adv:
             st.caption("Dropping rows is valid when data are missing completely at random; median filling shrinks variance. "
                        "Report whichever method you use.")
     if not dup and not miss_cols:
         st.success("No duplicates or missing values found.")
+    with st.expander("🔍 Original vs cleaned data"):
+        workspace_ui.compare_panel()
+    with st.expander("🕘 Cleaning history"):
+        workspace_ui.history_panel()
+    st.caption("Rename, delete or describe columns in **Data Management**.")
 
 
 # ------------------------------------------------------------------ PAGE 2: test selector

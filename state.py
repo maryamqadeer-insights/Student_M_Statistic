@@ -34,8 +34,14 @@ def sample_time_series():
 
 
 def set_dataset(df, name):
-    st.session_state["dataset"] = df.copy()
-    st.session_state["dataset_name"] = name
+    """Load a NEW dataset. It becomes the untouched original and the undo history starts again."""
+    import workspace
+    workspace.load(st.session_state, df, name)
+
+
+def clear_dataset():
+    import workspace
+    workspace.clear(st.session_state)
 
 
 def get_dataset():
